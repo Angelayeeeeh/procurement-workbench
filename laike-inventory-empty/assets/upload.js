@@ -160,12 +160,12 @@
     cols.orderNo = findCol(headers, ['订单号', '预订单IBOC号码', 'IBOC', '预订单', '销售订单号']);
     cols.id = findCol(headers, ['ID', 'ID号', '商品ID', '产品ID', '货品ID', '物料ID']);
     cols.sku = findCol(headers, ['SKU', 'SKU编码', 'GY号', '匹配型号', '型号', 'GY']);
-    cols.shipQty = findCol(headers, ['本次已发货数量', '已发货数量', '本次发货数量', '发货数量', '出货数量', '发货']);
+    cols.shipQty = findCol(headers, ['实发数量', '本次已发货数量', '已发货数量', '本次发货数量', '发货数量', '出货数量', '发货']);
     if (cols.shipQty === -1) cols.shipQty = findCol(headers, ['数量']);
     cols.date = findCol(headers, ['日期']);
     cols.dest = findCol(headers, ['地名', '去向', '目的地']);
-    cols.product = findCol(headers, ['产品名称', '货品名称', '品名', '货品']);
-    cols.rowId = findCol(headers, ['行号', '序号']);
+    cols.product = findCol(headers, ['产品名称', '货品名称', '出货品名', '品名', '货品']);
+    cols.rowId = findCol(headers, ['行号', '序号', '行序']);
     return cols;
   }
 
