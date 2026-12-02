@@ -882,11 +882,23 @@
     return bestMatch;
   }
 
+  /* 品类列为空（Excel公式未存计算结果）时，按品名+型号关键词推断品类 */
+  function inferCategoryFromText(text) {
+    var t = String(text || '').toUpperCase();
+    if (!t) return '';
+    if (/空调|清洗套装|套装/.test(t)) return '空调套装';
+    if (/制动液|刹车油|DOT4|DOT-4|DOT3|DOT-3|HZY|CLASS\s*[3-7]/.test(t)) return '制动液';
+    if (/防冻液|冷却液/.test(t)) return '防冻液';
+    if (/柴机油|柴油|CH-4|CH4|CI-4|CI4|CJ-4|CJ4|CK-4|CK4/.test(t)) return '柴机油';
+    if (/机油|润滑油|全合成|半合成|蓝油|GF-7|GF-6|ACEA|W-\d{2}|W\d{2}|SQ|SP|SN|SL|SM/.test(t)) return '润滑油';
+    return '';
+  }
+
   function matchAndPreviewOrders(parsed, fileName) {
     var autoCategory = detectCategoryFromFileName(fileName);
     state.orderPreviewRows = parsed.map(function(o) {
       return {
-        品类: o.品类 || autoCategory || '',
+        品类: o.品类 || inferCategoryFromText(o.品名 + ' ' + (o.型号 || '')) || autoCategory || '',
         订单号: o.订单号,
         订单日期: o.订单日期 || '',
         ID: o.ID || '',
@@ -961,14 +973,15 @@
     var noCatCount = rows.filter(function(r) { return !r.品类; }).length;
     var submitDisabled = !rows.length || noCatCount > 0;
     var hint = noCatCount > 0 ? '有 <strong>' + noCatCount + '</strong> 行未选择品类，请选择品类后再提交' : '可先修改或删除错误行；确认提交后只追加或累计，不覆盖历史订单';
-    var autoCatHtml = state.autoCategory ?
-      '<span style="margin-right:12px;font-size:13px;color:var(--accent)">从文件名识别到品类：<strong>' + esc(state.autoCategory) + '</strong></span>' +
+    var autoCatHtml =
+      (state.autoCategory
+        ? '<span style="margin-right:12px;font-size:13px;color:var(--accent)">从文件名识别到品类：<strong>' + esc(state.autoCategory) + '</strong></span>'
+        : '<span style="margin-right:12px;font-size:13px;color:var(--accent)">品类列未取到值时，已按品名/型号自动推断</span>') +
       '<button type="button" class="btn-primary" id="autoFillCatBtn" style="padding:4px 12px;font-size:13px">一键填充所有行</button>' +
       '<select id="bulkCatSelect" class="preview-input" style="margin-left:8px;padding:4px 8px;width:auto"><option value="">修改为...</option>' +
-      ORDER_CATEGORIES.map(function(c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('') + '</select>'
-      : '';
+      ORDER_CATEGORIES.map(function(c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('') + '</select>';
     html += '<div class="update-bar">' +
-      (autoCatHtml ? '<div style="margin-bottom:8px">' + autoCatHtml + '</div>' : '') +
+      '<div style="margin-bottom:8px">' + autoCatHtml + '</div>' +
       '<button class="btn-primary" id="applyOrderBtn"' + (submitDisabled ? ' disabled' : '') + '>确认提交新增订单</button>' +
       '<button id="cancelUpdateBtn">取消</button>' +
       '<span class="hint">' + hint + '</span>' +
@@ -979,8 +992,11 @@
     var autoFillBtn = document.getElementById('autoFillCatBtn');
     if (autoFillBtn) {
       autoFillBtn.addEventListener('click', function() {
-        if (!state.autoCategory) return;
-        state.orderPreviewRows.forEach(function(r) { r.品类 = state.autoCategory; });
+        /* 无文件名品类时，按每行品名/型号重新推断 */
+        state.orderPreviewRows.forEach(function(r) {
+          var cat = state.autoCategory || inferCategoryFromText((r.品名 || '') + ' ' + (r.型号 || ''));
+          if (cat) r.品类 = cat;
+        });
         renderOrderPreview();
       });
     }
