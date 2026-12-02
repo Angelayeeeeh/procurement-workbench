@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>清空小松库存数据</title>
+<style>
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f5f7f6;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#1c2b28;}
+  .card{background:#fff;border-radius:16px;padding:36px 40px;max-width:560px;width:calc(100% - 40px);box-shadow:0 10px 40px rgba(20,60,50,.12);border-top:6px solid #d35400;}
+  h1{font-size:22px;margin:0 0 16px;}
+  p{line-height:1.7;font-size:14px;color:#4a5a56;margin:0 0 10px;}
+  ul{margin:10px 0 18px;padding-left:20px;font-size:13px;color:#4a5a56;line-height:1.8;word-break:break-all;}
+  .ok{color:#1f8a5f;font-weight:700;}
+  a.btn{display:inline-block;background:#2a8c7a;color:#fff;text-decoration:none;padding:11px 24px;border-radius:999px;font-size:14px;font-weight:700;}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>🧹 小松库存数据已清空</h1>
+  <p id="msg">正在清理浏览器本地数据…</p>
+  <ul id="list"></ul>
+  <p>清空后回到仪表盘，页面会变成空白模板，可重新上传订单表和出货表。</p>
+  <a class="btn" id="back" href="./laike-inventory-dashboard.html">返回库存仪表盘 →</a>
+</div>
+<script>
+(function(){
+  var removed = [];
+  try {
+    var keys = [];
+    for (var i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
+    keys.forEach(function(k){
+      if (k && k.indexOf('laike_') === 0) {
+        localStorage.removeItem(k);
+        removed.push(k);
+      }
+    });
+    /* 额外兜底：明确清掉本页用到的两个键 */
+    ['laike_inventory_dashboard_saved_data_v1_empty',
+     'laike_inventory_dashboard_backup_v1_empty'].forEach(function(k){
+      if (localStorage.getItem(k) !== null) { localStorage.removeItem(k); removed.push(k); }
+    });
+    /* 去重 */
+    removed = removed.filter(function(v, i, a){ return a.indexOf(v) === i; });
+  } catch (e) {}
+
+  var msg = document.getElementById('msg');
+  var list = document.getElementById('list');
+  if (removed.length) {
+    msg.innerHTML = '<span class="ok">✅ 已清空 ' + removed.length + ' 项本地数据：</span>';
+    list.innerHTML = removed.map(function(k){ return '<li>' + k + '</li>'; }).join('');
+  } else {
+    msg.innerHTML = '<span class="ok">✅ 本地原本就没有保存的数据，无需清理。</span>';
+  }
+})();
+</script>
+</body>
+</html>
