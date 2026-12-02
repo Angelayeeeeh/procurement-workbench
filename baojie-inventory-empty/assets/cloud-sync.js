@@ -94,6 +94,7 @@
       '<div class="cloud-row" style="flex-wrap:wrap;gap:8px;margin-top:8px;">' +
         '<button id="localExportBtn" type="button" style="padding:8px 16px;border-radius:8px;border:1px solid var(--accent-dark);background:var(--accent-dark);color:#fff;cursor:pointer;font-size:13px;">📥 导出备份文件到电脑</button>' +
         '<label for="localImportInput" style="padding:8px 16px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer;font-size:13px;">📤 导入备份文件恢复</label>' +
+        '<button id="localClearBtn" type="button" style="padding:8px 16px;border-radius:8px;border:1px solid #c0392b;background:#c0392b;color:#fff;cursor:pointer;font-size:13px;font-weight:700;">🗑 清空所有数据</button>' +
         '<input id="localImportInput" type="file" accept=".json,application/json" style="display:none;" />' +
       '</div>' +
       '<div id="cloudStatusText" class="cloud-status" style="margin-top:6px;">数据仅保存在当前浏览器；为防丢失，请定期点"导出备份文件"保存到电脑硬盘。换电脑/浏览器时用"导入备份文件"恢复。</div>';
@@ -101,6 +102,25 @@
     if (expBtn) expBtn.addEventListener('click', exportBackupFile);
     var impInput = document.getElementById('localImportInput');
     if (impInput) impInput.addEventListener('change', function() { importBackupFile(this.files[0]); });
+    var clearBtn = document.getElementById('localClearBtn');
+    if (clearBtn) clearBtn.addEventListener('click', clearAllLocalData);
+  }
+
+  /* 一键清空本浏览器内的全部库存数据（含主数据与备份），清空后自动刷新为空白模板 */
+  function clearAllLocalData() {
+    var info = localInfo();
+    var msg = '确定要清空所有数据吗？\n\n' +
+      (info.rows ? '当前本地有 ' + info.rows + ' 行数据（保存于 ' + (info.savedAt || '未知时间') + '）。\n' : '') +
+      '将删除本浏览器内全部订单/出库数据及备份，且无法恢复。\n建议先点「导出备份文件到电脑」留一份。\n\n确定继续？';
+    if (!confirm(msg)) return;
+    if (!confirm('再次确认：清空后数据不可恢复，继续吗？')) return;
+    try {
+      var ks = [];
+      for (var i = 0; i < localStorage.length; i++) ks.push(localStorage.key(i));
+      ks.forEach(function(k) { if (k && k.indexOf('laike_') === 0) localStorage.removeItem(k); });
+    } catch (e) {}
+    alert('✅ 已清空全部本地数据，页面将刷新为空白模板。');
+    location.reload();
   }
 
   /* LAKE_CLOUD 兼容层：oneClickSave 调用 saveData 时只做本地提示，不报错 */

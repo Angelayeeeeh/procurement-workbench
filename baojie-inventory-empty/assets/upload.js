@@ -158,13 +158,14 @@
   function detectShipCols(headers) {
     var cols = {};
     cols.orderNo = findCol(headers, ['订单号', '预订单IBOC号码', 'IBOC', '预订单', '销售订单号']);
+    cols.id = findCol(headers, ['ID', 'ID号', '商品ID', '产品ID', '货品ID', '物料ID']);
     cols.sku = findCol(headers, ['SKU', 'SKU编码', 'GY号', '匹配型号', '型号', 'GY']);
-    cols.shipQty = findCol(headers, ['本次已发货数量', '已发货数量', '本次发货数量', '发货数量', '出货数量', '发货']);
+    cols.shipQty = findCol(headers, ['实发数量', '本次已发货数量', '已发货数量', '本次发货数量', '发货数量', '出货数量', '发货']);
     if (cols.shipQty === -1) cols.shipQty = findCol(headers, ['数量']);
     cols.date = findCol(headers, ['日期']);
     cols.dest = findCol(headers, ['地名', '去向', '目的地']);
-    cols.product = findCol(headers, ['产品名称', '货品名称', '品名', '货品']);
-    cols.rowId = findCol(headers, ['行号', '序号']);
+    cols.product = findCol(headers, ['产品名称', '货品名称', '出货品名', '品名', '货品']);
+    cols.rowId = findCol(headers, ['行号', '序号', '行序']);
     return cols;
   }
 
@@ -174,6 +175,7 @@
     var cols = {};
     cols.orderNo = findCol(headers, ['订单号', '销售订单号', 'IBOC', '预订单']);
     cols.orderDate = findCol(headers, ['订单日期', '下单日期', '日期', '制单日期']);
+    cols.id = findCol(headers, ['ID', 'ID号', '商品ID', '产品ID', '货品ID', '物料ID']);
     cols.model = findCol(headers, ['型号', 'SKU', 'SKU编码', 'GY号', 'GY', '匹配型号']);
     cols.product = findCol(headers, ['品名', '产品名称', '产品名称及型号', '货品名称', '货品', '产品']);
     cols.qty = findCol(headers, ['数量', '订货数量', '订单数量', '本次订单数量']);
@@ -191,6 +193,13 @@
     var s = String(orderNo || '').trim();
     // 去掉末尾的 -1, -2 等子订单后缀，只保留主订单号
     return s.replace(/-\d+$/, '');
+  }
+
+  /* 统一行唯一键：优先用 ID 号识别；没有 ID 的旧数据回退到 GY/SKU 型号 */
+  function rowKey(r) {
+    var id = String(r && r.ID || '').trim();
+    if (id) return String(r.品类 || '') + '|' + String(r.订单号 || '') + '|ID:' + id;
+    return String(r && r.品类 || '') + '|' + String(r && r.订单号 || '') + '|SKU:' + String(r && r.SKU编码 || '');
   }
 
   function extractLabelValue(rows, label) {
@@ -216,10 +225,10 @@
       var headers = detected.headers;
       var cols = detected.cols;
       var missing = [];
-      if (cols.sku === -1) missing.push('型号(GY号)');
+      if (cols.id === -1 && cols.sku === -1) missing.push('ID号或型号(GY号)');
       if (cols.shipQty === -1) missing.push('发货数量');
       if (missing.length) {
-        showPreview('error', '出货表缺少必要列：' + missing.join('、') + '。检测到的表头：' + headers.join('、') + '。提示：订单号(IBOC)为可选列，缺失时将按SKU自动匹配（先进先出）。');
+        showPreview('error', '出货表缺少必要列：' + missing.join('、') + '。检测到的表头：' + headers.join('、') + '。提示：订单号(IBOC)为可选列，缺失时将按ID/型号自动匹配（先进先出）。');
         return;
       }
       var parsed = [];
@@ -227,10 +236,12 @@
         var r = rows[i];
         if (!r || r.length === 0) continue;
         var orderNo = String(r[cols.orderNo] || '').trim();
+        var idNo = cols.id >= 0 ? String(r[cols.id] || '').trim() : '';
         var sku = String(r[cols.sku] || '').trim();
         var qty = parseNumberLike(r[cols.shipQty]);
-        if (!orderNo && !sku && !qty) continue;
+        if (!orderNo && !idNo && !sku && !qty) continue;
         parsed.push({
+          ID: idNo,
           订单号: orderNo,
           SKU编码: sku,
           发货数量: qty,
@@ -273,6 +284,7 @@
     state.shipPreviewRows = [];
     parsed.forEach(function(s) {
       var item = {
+        ID: s.ID,
         订单号: s.订单号,
         SKU编码: s.SKU编码,
         产品名称: s.货品名称,
@@ -307,21 +319,32 @@
     renderShipPreview();
   }
 
-  function findDashboardRowIndex(orderNo, sku) {
+  function findDashboardRowIndex(orderNo, idNo, sku) {
     var data = window.LAIKE_DASHBOARD_DATA;
     if (!data || !data.rows) return -1;
     for (var i = 0; i < data.rows.length; i++) {
-      if (String(data.rows[i].订单号) === String(orderNo) && String(data.rows[i].SKU编码) === String(sku)) return i;
+      var r = data.rows[i];
+      if (String(r.订单号) !== String(orderNo)) continue;
+      var rid = String(r.ID || '').trim();
+      if (idNo) {
+        if (rid && rid === String(idNo)) return i;
+        /* 订单行没有ID时，退回到 GY 型号匹配 */
+        if (!rid && sku && String(r.SKU编码) === String(sku)) return i;
+      } else if (String(r.SKU编码) === String(sku)) {
+        return i;
+      }
     }
     return -1;
   }
 
-  /* 按SKU匹配所有有剩余库存的行，返回按订单号排序的索引数组（先进先出） */
-  function findFIFORowsBySKU(sku, data, fifoAllocated) {
+  /* 按ID（无ID时按GY型号）匹配所有有剩余库存的行，返回按订单号排序的索引数组（先进先出） */
+  function findFIFORowsByKey(idNo, sku, data, fifoAllocated) {
     var result = [];
     for (var i = 0; i < data.rows.length; i++) {
       var r = data.rows[i];
-      if (String(r.SKU编码) !== String(sku)) continue;
+      var rid = String(r.ID || '').trim();
+      var same = idNo ? (rid ? rid === String(idNo) : String(r.SKU编码) === String(sku)) : (String(r.SKU编码) === String(sku));
+      if (!same) continue;
       var remain = Number(r.工厂剩余数量 || 0) - (fifoAllocated[i] || 0);
       if (remain > 0) result.push(i);
     }
@@ -341,8 +364,8 @@
     item.产品名称 = item.产品名称 || '';
     item.fifoAllocations = [];
 
-    /* 1. 先尝试订单号+SKU精确匹配 */
-    var idx = findDashboardRowIndex(item.订单号, item.SKU编码);
+    /* 1. 先尝试订单号+ID（无ID时退回订单号+GY型号）精确匹配 */
+    var idx = findDashboardRowIndex(item.订单号, item.ID, item.SKU编码);
     if (idx >= 0) {
       var base = data.rows[idx];
       var allocated = fifoAllocated[idx] || 0;
@@ -358,10 +381,10 @@
       return item;
     }
 
-    /* 2. 订单号不匹配或无订单号 → 按SKU走FIFO */
-    if (!item.SKU编码) return item;  /* 无SKU无法匹配 */
+    /* 2. 订单号不匹配或无订单号 → 按ID（无ID则按GY型号）走FIFO */
+    if (!item.ID && !item.SKU编码) return item;  /* 既无ID又无型号，无法匹配 */
 
-    var fifoRows = findFIFORowsBySKU(item.SKU编码, data, fifoAllocated);
+    var fifoRows = findFIFORowsByKey(item.ID, item.SKU编码, data, fifoAllocated);
     if (fifoRows.length === 0) return item;  /* 无可用库存 */
 
     var remainingQty = qty;
@@ -411,7 +434,7 @@
     }
     if (rows.length) {
       html += '<div class="table-wrap" style="max-height:420px"><table><thead><tr>' +
-        '<th>订单号(出库单)</th><th>GY号 / SKU</th><th>产品名称</th><th>本次发货数量</th><th>匹配模式</th><th>FIFO分配明细</th><th>扣减后剩余</th><th>状态</th><th>操作</th>' +
+        '<th>订单号(出库单)</th><th>匹配订单号</th><th>ID号</th><th>GY号 / SKU</th><th>产品名称</th><th>本次发货数量</th><th>匹配模式</th><th>FIFO分配明细</th><th>扣减后剩余</th><th>状态</th><th>操作</th>' +
         '</tr></thead><tbody>';
       rows.forEach(function(r, i) {
         var remainText = r.matched ? num(r.扣减后剩余库存) : '未匹配';
@@ -428,8 +451,13 @@
             fifoText += '<br><span class="neg">库存不足，未分配' + num(r.未分配数量) + '个</span>';
           }
         }
+        var matchedOrderText = (r.matched && r.fifoAllocations && r.fifoAllocations.length)
+          ? r.fifoAllocations.map(function(a) { return esc(a.订单号) + (a.分配数量 != null ? ' ×' + num(a.分配数量) : ''); }).join('<br>')
+          : (r.matched ? esc(r.订单号 || '') : '<span class="neg">未匹配</span>');
         html += '<tr>' +
           '<td><input class="preview-input mono" data-ship-field="订单号" data-ship-index="' + i + '" value="' + esc(r.订单号) + '" placeholder="(空则FIFO自动匹配)"></td>' +
+          '<td class="mono" style="font-size:12px;line-height:1.6">' + matchedOrderText + '</td>' +
+          '<td><input class="preview-input mono" data-ship-field="ID" data-ship-index="' + i + '" value="' + esc(r.ID) + '"></td>' +
           '<td><input class="preview-input mono" data-ship-field="SKU编码" data-ship-index="' + i + '" value="' + esc(r.SKU编码) + '"></td>' +
           '<td><input class="preview-input" data-ship-field="产品名称" data-ship-index="' + i + '" value="' + esc(r.产品名称) + '"></td>' +
           '<td><input class="preview-input num" type="number" min="0" step="1" data-ship-field="发货数量" data-ship-index="' + i + '" value="' + esc(r.发货数量) + '"></td>' +
@@ -467,7 +495,7 @@
     var cols = exportCtx.cols || {};
     var previewRows = exportCtx.previewRows || [];
     var fileName = exportCtx.fileName || '出货表';
-    var orderNoCol = cols.orderNo;     /* B列 */
+    var orderNoCol = cols.orderNo >= 0 ? cols.orderNo : 1;   /* B列（默认第2列） */
     var shipQtyCol = cols.shipQty;     /* 发货数量列 */
     var qtyCol = headers.length ? findCol(headers, ['数量']) : -1;
     var skuCol = cols.sku;              /* H列 */
@@ -489,13 +517,21 @@
       var XLSX_LIB = STYLE_LIB || window.XLSX;
       /* ====== Sheet1: 原出库单（保留全部行与列，仅B列填订单号、H列填GY，拆单时插入行+高亮） ====== */
       var aoa = [];
-      var colCount = 15;
+      /* 按原表最大列数输出，保证导出模版与上传的出库单完全一致 */
+      var rawMax = 0;
+      if (rawRows) rawRows.forEach(function(r) { if (r && r.length > rawMax) rawMax = r.length; });
+      var colCount = Math.max(15, rawMax);
       var DEFAULT_HDR = ['预订单号&型号', '预订单IBOC号码', '我司抬头', '日期', '货品名称', '工厂发货抬头', '我司抬头', '匹配型号', '规格', '地名', '收件人信息', '单位', '数量', '辅助数量', '发货数量'];
       if (rawRows && rawRows[headerIdx]) {
+        /* 表头之前若有标题行，原样保留 */
+        for (var pi = 0; pi < headerIdx; pi++) {
+          var pre = (rawRows[pi] || []).slice();
+          while (pre.length < colCount) pre.push('');
+          aoa.push(pre);
+        }
         var hdr = rawRows[headerIdx].slice();
         while (hdr.length < colCount) hdr.push('');
         aoa.push(hdr);
-        colCount = Math.max(colCount, hdr.length);
       } else {
         aoa.push(DEFAULT_HDR.slice());
       }
@@ -585,7 +621,7 @@
       }
 
       var wb = XLSX_LIB.utils.book_new();
-      XLSX_LIB.utils.book_append_sheet(wb, ws, '出库单(已填订单号)');
+      XLSX_LIB.utils.book_append_sheet(wb, ws, '出库单');
 
       /* ====== Sheet2: SKU剩余数量 ====== */
       var skuMap = {};
@@ -812,6 +848,7 @@
           品类: cols.category >= 0 ? String(r[cols.category] || '').trim() : '',
           订单号: orderNo,
           订单日期: orderDate || '',
+          ID: cols.id >= 0 ? String(r[cols.id] || '').trim() : '',
           型号: model,
           品名: cols.product >= 0 ? String(r[cols.product] || '').trim() : '',
           数量: qty,
@@ -852,6 +889,7 @@
         品类: o.品类 || autoCategory || '',
         订单号: o.订单号,
         订单日期: o.订单日期 || '',
+        ID: o.ID || '',
         型号: o.型号,
         SKU编码: o.型号,
         品名: o.品名 || '',
@@ -873,10 +911,10 @@
 
   function orderPreviewStatus(row) {
     var data = window.LAIKE_DASHBOARD_DATA;
-    var key = row.品类 + '|' + row.订单号 + '|' + row.SKU编码;
+    var key = rowKey(row);
     for (var i = 0; i < data.rows.length; i++) {
       var r = data.rows[i];
-      if (r.品类 + '|' + r.订单号 + '|' + r.SKU编码 === key) {
+      if (rowKey(r) === key) {
         return { exists: true, text: '追加到历史订单', afterRemain: Number(r.工厂总订单 || 0) + parseNumberLike(row.数量) - Number(r.已发货数量 || 0) };
       }
     }
@@ -893,7 +931,7 @@
       '</div>';
     if (rows.length) {
       html += '<div class="table-wrap" style="max-height:360px"><table><thead><tr>' +
-        '<th>品类</th><th>订单号</th><th>订单日期</th><th>型号</th><th>品名</th><th>数量</th><th>单价</th><th>总金额</th><th>提交后状态</th><th>操作</th>' +
+        '<th>品类</th><th>订单号</th><th>ID号</th><th>订单日期</th><th>GY型号</th><th>品名</th><th>数量</th><th>单价(成本)</th><th>总金额</th><th>提交后状态</th><th>操作</th>' +
         '</tr></thead><tbody>';
       rows.forEach(function(r, i) {
         var st = orderPreviewStatus(r);
@@ -905,6 +943,7 @@
         html += '<tr>' +
           '<td>' + catSelect + '</td>' +
           '<td><input class="preview-input mono" data-order-field="订单号" data-order-index="' + i + '" value="' + esc(r.订单号) + '"></td>' +
+          '<td><input class="preview-input mono" data-order-field="ID" data-order-index="' + i + '" value="' + esc(r.ID) + '"></td>' +
           '<td><input class="preview-input" data-order-field="订单日期" data-order-index="' + i + '" value="' + esc(r.订单日期) + '"></td>' +
           '<td><input class="preview-input mono" data-order-field="型号" data-order-index="' + i + '" value="' + esc(r.型号) + '"></td>' +
           '<td><input class="preview-input" data-order-field="品名" data-order-index="' + i + '" value="' + esc(r.品名) + '"></td>' +
@@ -990,20 +1029,20 @@
     }
     var existingMap = {};
     data.rows.forEach(function(r, i) {
-      var key = r.品类 + '|' + r.订单号 + '|' + r.SKU编码;
+      var key = rowKey(r);
       if (existingMap[key] === undefined) existingMap[key] = i;
     });
     var grouped = {};
     previewRows.forEach(function(o) {
-      if (!o.订单号 && !o.SKU编码 && !parseNumberLike(o.数量)) return;
-      var key = o.品类 + '|' + o.订单号 + '|' + o.SKU编码;
-      if (!grouped[key]) grouped[key] = { 品类: o.品类, 订单号: o.订单号, 订单日期: o.订单日期, SKU编码: o.SKU编码, 型号: o.型号, 品名: o.品名, 产品名称: o.品名, 数量: 0, 单价: o.单价, 总金额: 0, 客户: o.客户, 抬头: o.抬头, 工厂: o.工厂, 单位: o.单位, 行数: 0 };
+      if (!o.订单号 && !o.SKU编码 && !o.ID && !parseNumberLike(o.数量)) return;
+      var key = rowKey(o);
+      if (!grouped[key]) grouped[key] = { 品类: o.品类, 订单号: o.订单号, ID: o.ID || '', 订单日期: o.订单日期, SKU编码: o.SKU编码, 型号: o.型号, 品名: o.品名, 产品名称: o.品名, 数量: 0, 单价: o.单价, 总金额: 0, 客户: o.客户, 抬头: o.抬头, 工厂: o.工厂, 单位: o.单位, 行数: 0 };
       grouped[key].数量 += parseNumberLike(o.数量);
       grouped[key].总金额 += parseNumberLike(o.总金额);
       grouped[key].行数++;
     });
     Object.values(grouped).forEach(function(g) {
-      var key = g.品类 + '|' + g.订单号 + '|' + g.SKU编码;
+      var key = rowKey(g);
       if (existingMap[key] !== undefined) {
         data.rows[existingMap[key]].工厂总订单 += g.数量;
         data.rows[existingMap[key]].订单原始行数 += g.行数;
@@ -1015,6 +1054,7 @@
           品类: g.品类,
           工厂: g.工厂,
           订单号: g.订单号,
+          ID: g.ID || '',
           订单日期: g.订单日期,
           SKU编码: g.SKU编码,
           型号: g.型号,
@@ -1087,7 +1127,7 @@
       c.剩余库存余额 += r.剩余库存余额;
       c.订单SKU行++;
       if (r.状态 === '超发异常') c.超发SKU行++;
-      catSkuSet[r.品类 + '|' + r.SKU编码] = true;
+      catSkuSet[r.品类 + '|' + (r.ID ? 'ID:' + r.ID : 'SKU:' + r.SKU编码)] = true;
     });
     Object.keys(catSkuSet).forEach(function(key) {
       var cat = key.split('|')[0];
@@ -1113,8 +1153,8 @@
     data.orderSummary = Object.values(orderMap);
     var skuMap = {};
     data.rows.forEach(function(r) {
-      var key = r.品类 + '|' + r.SKU编码;
-      if (!skuMap[key]) skuMap[key] = { 品类: r.品类, SKU编码: r.SKU编码, 产品名称: r.产品名称, 工厂总订单: 0, 已发货数量: 0, 工厂剩余数量: 0, 剩余库存余额: 0, 订单行数: 0 };
+      var key = r.品类 + '|' + (r.ID ? 'ID:' + r.ID : 'SKU:' + r.SKU编码);
+      if (!skuMap[key]) skuMap[key] = { 品类: r.品类, ID: r.ID || '', SKU编码: r.SKU编码, 产品名称: r.产品名称, 工厂总订单: 0, 已发货数量: 0, 工厂剩余数量: 0, 剩余库存余额: 0, 订单行数: 0 };
       var s = skuMap[key];
       s.工厂总订单 += r.工厂总订单;
       s.已发货数量 += r.已发货数量;
@@ -1364,6 +1404,7 @@
   function detectPriceVerifyCols(headers) {
     var cols = {};
     cols.orderNo = findCol(headers, ['订单号', '销售订单号', 'IBOC', '预订单']);
+    cols.id = findCol(headers, ['ID', 'ID号', '商品ID', '产品ID', '货品ID', '物料ID']);
     cols.sku = findCol(headers, ['SKU型号', 'SKU', 'SKU编码', 'GY号', 'GY', '型号', '匹配型号']);
     cols.product = findCol(headers, ['产品名称及型号', '品名', '产品名称', '货品名称', '货品', '产品']);
     cols.spec = findCol(headers, ['规格', '规格型号', '包装规格']);
@@ -1399,15 +1440,17 @@
         var r = rows[i];
         if (!r || r.length === 0) continue;
         var orderNo = trimOrderNoSuffix(String(r[cols.orderNo] || '').trim());
+        var idNo = cols.id >= 0 ? String(r[cols.id] || '').trim() : '';
         var sku = String(r[cols.sku] || '').trim();
         var cost = cols.cost >= 0 ? parseNumberLike(r[cols.cost]) : 0;
         var product = cols.product >= 0 ? String(r[cols.product] || '').trim() : '';
         var spec = cols.spec >= 0 ? String(r[cols.spec] || '').trim() : '';
         var unit = cols.unit >= 0 ? String(r[cols.unit] || '').trim() : '';
-        if (!orderNo && !sku && !cost) continue;
+        if (!orderNo && !idNo && !sku && !cost) continue;
         if (!cost) continue;
         parsed.push({
           订单号: orderNo,
+          ID: idNo,
           SKU编码: sku,
           产品名称: product,
           规格: spec,
@@ -1426,14 +1469,14 @@
         var existingRow = null;
         for (var j = 0; j < data.rows.length; j++) {
           var rr = data.rows[j];
-          if (String(rr.订单号) === String(p.订单号) && String(rr.SKU编码) === String(p.SKU编码)) {
-            matched = true;
-            existingRow = rr;
-            break;
-          }
+          if (String(rr.订单号) !== String(p.订单号)) continue;
+          var rid = String(rr.ID || '').trim();
+          var hit = p.ID ? (rid ? rid === String(p.ID) : String(rr.SKU编码) === String(p.SKU编码)) : (String(rr.SKU编码) === String(p.SKU编码));
+          if (hit) { matched = true; existingRow = rr; break; }
         }
         return {
           订单号: p.订单号,
+          ID: p.ID,
           SKU编码: p.SKU编码,
           产品名称: p.产品名称 || (existingRow ? existingRow.产品名称 : ''),
           规格: p.规格,
@@ -1461,7 +1504,7 @@
       '</div>';
     if (rows.length) {
       html += '<div class="table-wrap" style="max-height:400px"><table><thead><tr>' +
-        '<th>品类</th><th>订单号</th><th>SKU型号</th><th>产品名称</th><th>规格</th><th>单位</th><th>工厂剩余</th><th>原单价</th><th>成本(新单价)</th><th>更新后余额</th><th>状态</th>' +
+        '<th>品类</th><th>订单号</th><th>ID号</th><th>GY型号</th><th>产品名称</th><th>规格</th><th>单位</th><th>工厂剩余</th><th>原单价</th><th>成本(新单价)</th><th>更新后余额</th><th>状态</th>' +
         '</tr></thead><tbody>';
       rows.forEach(function(r, i) {
         var changed = r.matched && r.新成本 > 0 && r.新成本 !== r.原单价;
@@ -1469,6 +1512,7 @@
         html += '<tr>' +
           '<td>' + esc(r.品类) + '</td>' +
           '<td><input class="preview-input mono" data-pv-field="订单号" data-pv-index="' + i + '" value="' + esc(r.订单号) + '"></td>' +
+          '<td><input class="preview-input mono" data-pv-field="ID" data-pv-index="' + i + '" value="' + esc(r.ID) + '"></td>' +
           '<td><input class="preview-input mono" data-pv-field="SKU编码" data-pv-index="' + i + '" value="' + esc(r.SKU编码) + '"></td>' +
           '<td>' + esc(r.产品名称) + '</td>' +
           '<td>' + esc(r.规格) + '</td>' +
@@ -1529,15 +1573,19 @@
     var rows = state.priceVerifyRows || [];
     var updatedCount = 0;
     try {
-      var old = localStorage.getItem('laike_inventory_dashboard_saved_data_v1_baojie');
-      if (old) localStorage.setItem('laike_inventory_dashboard_backup_v1_baojie', old);
+      var old = localStorage.getItem('laike_inventory_dashboard_saved_data_v1_empty');
+      if (old) localStorage.setItem('laike_inventory_dashboard_backup_v1_empty', old);
     } catch (e) {}
     rows.forEach(function(pv) {
       if (!pv.matched || !pv.新成本) return;
       for (var i = 0; i < data.rows.length; i++) {
         var r = data.rows[i];
-        if (String(r.订单号) === String(pv.订单号) && String(r.SKU编码) === String(pv.SKU编码)) {
+        if (String(r.订单号) !== String(pv.订单号)) continue;
+        var rid = String(r.ID || '').trim();
+        var hit = pv.ID ? (rid ? rid === String(pv.ID) : String(r.SKU编码) === String(pv.SKU编码)) : (String(r.SKU编码) === String(pv.SKU编码));
+        if (hit) {
           r.单价 = pv.新成本;
+          if (pv.ID && !rid) r.ID = pv.ID;
           updatedCount++;
           break;
         }
@@ -1635,8 +1683,8 @@
     if (!confirm('确定删除整张订单？\n订单号：' + orderNo + '\n包含 ' + matchRows.length + ' 个SKU行\n该订单的所有库存数据将一并删除。')) return;
     /* 备份当前数据 */
     try {
-      var old = localStorage.getItem('laike_inventory_dashboard_saved_data_v1_baojie');
-      if (old) localStorage.setItem('laike_inventory_dashboard_backup_v1_baojie', old);
+      var old = localStorage.getItem('laike_inventory_dashboard_saved_data_v1_empty');
+      if (old) localStorage.setItem('laike_inventory_dashboard_backup_v1_empty', old);
     } catch (e) {}
     /* 删除该订单的所有行 */
     data.rows = data.rows.filter(function(r) { return r.订单号 !== orderNo; });
@@ -1703,8 +1751,8 @@
     if (!confirm('确认修改？\n' + changes.join('\n') + '\n\n（已发货数量 ' + shipped + ' 不变，工厂剩余数量会自动重算）')) return;
     /* 备份当前数据 */
     try {
-      var old = localStorage.getItem('laike_inventory_dashboard_saved_data_v1_baojie');
-      if (old) localStorage.setItem('laike_inventory_dashboard_backup_v1_baojie', old);
+      var old = localStorage.getItem('laike_inventory_dashboard_saved_data_v1_empty');
+      if (old) localStorage.setItem('laike_inventory_dashboard_backup_v1_empty', old);
     } catch (e) {}
     /* 改订单号 */
     if (newOrderNo !== orderNo) {

@@ -6,7 +6,7 @@ window.LAIKE_DASHBOARD_DATA = {
     orderRows: 0,
     shipRows: 0,
     generatedAt: '',
-    matchRule: '订单表：品类 + 订单号 + GY号；出货表：预订单IBOC号码 + 匹配型号'
+    matchRule: '订单表：品类 + 订单号 + ID号（并显示GY型号）；出货表：预订单IBOC号码 + ID号'
   },
   summary: {
     订单SKU行: 0,
