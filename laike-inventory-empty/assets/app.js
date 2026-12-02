@@ -80,7 +80,8 @@
     { key: '品类', label: '品类', filter: true },
     { key: '工厂', label: '工厂', filter: true },
     { key: '订单号', label: '订单号', filter: true },
-    { key: 'SKU编码', label: 'SKU编码', filter: true },
+    { key: 'ID', label: 'ID号', filter: true },
+    { key: 'SKU编码', label: 'GY型号', filter: true },
     { key: '产品名称', label: '产品名称', filter: true },
     { key: '客户', label: '客户', filter: true },
     { key: '工厂总订单', label: '工厂总订单', filter: false },
@@ -107,7 +108,7 @@
   }
   function textMatch(row, q) {
     if (!q) return true;
-    return [row.品类, row.工厂, row.订单号, row.SKU编码, row.产品名称, row.客户, row.出货去向].join(' ').toLowerCase().indexOf(q) >= 0;
+    return [row.品类, row.工厂, row.订单号, row.ID, row.SKU编码, row.产品名称, row.客户, row.出货去向].join(' ').toLowerCase().indexOf(q) >= 0;
   }
   function getField(row, key) {
     if (key === '发货进度') return getProgressInfo(row).text;
@@ -212,7 +213,7 @@
     });
     tableCount.textContent = '显示 ' + rows.length + ' / ' + data.rows.length + ' 行';
     if (!rows.length) {
-      detailBody.innerHTML = '<tr><td class="empty" colspan="15">没有符合条件的数据</td></tr>';
+      detailBody.innerHTML = '<tr><td class="empty" colspan="16">没有符合条件的数据</td></tr>';
       return;
     }
     detailBody.innerHTML = rows.map(function(r, displayIdx) {
@@ -226,6 +227,7 @@
         '<td>' + esc(r.品类) + '</td>' +
         '<td>' + esc(r.工厂) + '</td>' +
         '<td class="mono">' + esc(r.订单号) + '</td>' +
+        '<td class="mono">' + esc(r.ID) + '</td>' +
         '<td class="mono">' + esc(r.SKU编码) + '</td>' +
         '<td class="text">' + esc(r.产品名称) + '</td>' +
         '<td>' + esc(r.客户) + '</td>' +
@@ -259,6 +261,7 @@
       '<td><select class="edit-input" data-field="品类">' + catOpts + '</select></td>' +
       '<td><input class="edit-input" data-field="工厂" value="' + esc(r.工厂) + '" style="width:60px"></td>' +
       '<td><input class="edit-input mono" data-field="订单号" value="' + esc(r.订单号) + '" style="width:120px"></td>' +
+      '<td><input class="edit-input mono" data-field="ID" value="' + esc(r.ID) + '" style="width:80px"></td>' +
       '<td><input class="edit-input mono" data-field="SKU编码" value="' + esc(r.SKU编码) + '" style="width:80px"></td>' +
       '<td><input class="edit-input" data-field="产品名称" value="' + esc(r.产品名称) + '" style="width:200px"></td>' +
       '<td><input class="edit-input" data-field="客户" value="' + esc(r.客户) + '" style="width:80px"></td>' +
@@ -335,7 +338,7 @@
 
     skuBody.innerHTML = data.skuSummary.map(function(r) {
       var remainCls = r.工厂剩余数量 <= 0 ? ' neg' : '';
-      return '<tr><td>' + esc(r.品类) + '</td><td class="mono">' + esc(r.SKU编码) + '</td><td class="text">' + esc(r.产品名称) + '</td><td class="num">' + num(r.工厂总订单) + '</td><td class="num">' + num(r.已发货数量) + '</td><td class="num' + remainCls + '">' + num(r.工厂剩余数量) + '</td><td class="num">' + num(r.订单行数) + '</td></tr>';
+      return '<tr><td>' + esc(r.品类) + '</td><td class="mono">' + esc(r.ID) + '</td><td class="mono">' + esc(r.SKU编码) + '</td><td class="text">' + esc(r.产品名称) + '</td><td class="num">' + num(r.工厂总订单) + '</td><td class="num">' + num(r.已发货数量) + '</td><td class="num' + remainCls + '">' + num(r.工厂剩余数量) + '</td><td class="num">' + num(r.订单行数) + '</td></tr>';
     }).join('');
 
     var unmatched = data.unmatched || [];
@@ -476,7 +479,7 @@
     });
 
     /* Sheet1：订单SKU明细，按订单号分组并带小计 */
-    var detailRows = [['品类', '工厂', '订单号', 'SKU编码(GY型号)', '产品名称', '总订单数量', '已出货数量', '剩余数量', '状态']];
+    var detailRows = [['品类', '工厂', '订单号', 'ID号', 'GY型号', '产品名称', '总订单数量', '已出货数量', '剩余数量', '状态']];
     var grand = { 总订单: 0, 已出货: 0, 剩余: 0 };
     var currentOrder = null;
     var orderSub = { 总订单: 0, 已出货: 0, 剩余: 0 };
@@ -495,7 +498,7 @@
       grand.总订单 += t; grand.已出货 += s; grand.剩余 += rem;
       orderSub.总订单 += t; orderSub.已出货 += s; orderSub.剩余 += rem;
       detailRows.push([
-        r.品类 || '', r.工厂 || '', r.订单号 || '', r.SKU编码 || '', r.产品名称 || r.品名 || '',
+        r.品类 || '', r.工厂 || '', r.订单号 || '', r.ID || '', r.SKU编码 || '', r.产品名称 || r.品名 || '',
         t, s, rem, r.状态 || ''
       ]);
     });
@@ -507,7 +510,7 @@
 
     var ws1 = XLSX.utils.aoa_to_sheet(detailRows);
     ws1['!cols'] = [
-      { wch: 12 }, { wch: 10 }, { wch: 22 }, { wch: 16 }, { wch: 40 },
+      { wch: 12 }, { wch: 10 }, { wch: 22 }, { wch: 12 }, { wch: 16 }, { wch: 40 },
       { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 10 }
     ];
 
