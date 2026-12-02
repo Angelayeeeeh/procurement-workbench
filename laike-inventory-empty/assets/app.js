@@ -56,6 +56,17 @@
       return false;
     }
   }
+  /* 支持 URL 带 ?reset=1 直接在本页清空本地数据（同源同页面，避免缓存/多标签页干扰） */
+  (function resetIfRequested() {
+    try {
+      if (/[?&]reset=1(?:&|$)/.test(location.search)) {
+        var ks = [];
+        for (var i = 0; i < localStorage.length; i++) ks.push(localStorage.key(i));
+        ks.forEach(function(k) { if (k && k.indexOf('laike_') === 0) localStorage.removeItem(k); });
+        try { history.replaceState(null, '', location.pathname); } catch (e) {}
+      }
+    } catch (e) {}
+  })();
   loadSavedData();
   window.LAIKE_STORAGE = { save: saveCurrentData, clear: clearSavedData, load: loadSavedData, hasBackup: hasBackup, undo: undoLastSave };
 

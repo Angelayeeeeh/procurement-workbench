@@ -20,6 +20,7 @@
   <p id="msg">正在清理浏览器本地数据…</p>
   <ul id="list"></ul>
   <p>清空后回到仪表盘，页面会变成空白模板，可重新上传订单表和出货表。</p>
+  <p id="jump" style="color:#1f8a5f;font-weight:700;">3 秒后自动返回空白仪表盘…</p>
   <a class="btn" id="back" href="./laike-inventory-dashboard.html">返回库存仪表盘 →</a>
 </div>
 <script>
@@ -51,6 +52,10 @@
   } else {
     msg.innerHTML = '<span class="ok">✅ 本地原本就没有保存的数据，无需清理。</span>';
   }
+  /* 自动跳回仪表盘，避免旧标签页还显示旧数据 */
+  setTimeout(function(){
+    location.replace('./laike-inventory-dashboard.html');
+  }, 3000);
 })();
 </script>
 </body>
