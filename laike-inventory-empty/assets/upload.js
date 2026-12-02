@@ -171,6 +171,18 @@
 
   var ORDER_CATEGORIES = ['润滑油', '制动液', '空调套装', '防冻液', '柴机油'];
 
+  /* 品类候选 = 内置品类 + 文件里实际出现的品类，保证表里写什么就能原样识别 */
+  function collectCategories(rows) {
+    var seen = {};
+    var list = [];
+    ORDER_CATEGORIES.forEach(function(c) { if (!seen[c]) { seen[c] = 1; list.push(c); } });
+    (rows || []).forEach(function(r) {
+      var c = String((r && r.品类) || '').trim();
+      if (c && !seen[c]) { seen[c] = 1; list.push(c); }
+    });
+    return list;
+  }
+
   function detectOrderCols(headers) {
     var cols = {};
     cols.orderNo = findCol(headers, ['订单号', '销售订单号', 'IBOC', '预订单']);
@@ -935,6 +947,8 @@
 
   function renderOrderPreview() {
     var rows = state.orderPreviewRows || [];
+    /* 品类下拉：内置品类 + 本文件里实际出现的品类（如 柴油机油/齿轮油/液压油 等） */
+    var catList = collectCategories(rows);
     var addCount = rows.filter(function(r) { return orderPreviewStatus(r).exists; }).length;
     var newCount = rows.length - addCount;
     var html = '<div class="preview-header">' +
@@ -947,7 +961,7 @@
         '</tr></thead><tbody>';
       rows.forEach(function(r, i) {
         var st = orderPreviewStatus(r);
-        var catOptions = ORDER_CATEGORIES.map(function(c) {
+        var catOptions = catList.map(function(c) {
           return '<option value="' + esc(c) + '"' + (r.品类 === c ? ' selected' : '') + '>' + esc(c) + '</option>';
         }).join('');
         var catSelect = '<select class="preview-input" data-order-field="品类" data-order-index="' + i + '">' +
@@ -979,7 +993,7 @@
         : '<span style="margin-right:12px;font-size:13px;color:var(--accent)">品类列未取到值时，已按品名/型号自动推断</span>') +
       '<button type="button" class="btn-primary" id="autoFillCatBtn" style="padding:4px 12px;font-size:13px">一键填充所有行</button>' +
       '<select id="bulkCatSelect" class="preview-input" style="margin-left:8px;padding:4px 8px;width:auto"><option value="">修改为...</option>' +
-      ORDER_CATEGORIES.map(function(c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('') + '</select>';
+      catList.map(function(c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('') + '</select>';
     html += '<div class="update-bar">' +
       '<div style="margin-bottom:8px">' + autoCatHtml + '</div>' +
       '<button class="btn-primary" id="applyOrderBtn"' + (submitDisabled ? ' disabled' : '') + '>确认提交新增订单</button>' +

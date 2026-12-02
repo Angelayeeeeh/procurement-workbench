@@ -256,6 +256,12 @@
 
   function renderEditableRow(r, realIdx) {
     var cats = ['润滑油', '制动液', '空调套装', '防冻液', '柴机油'];
+    /* 数据里已存在的品类（如 柴油机油/齿轮油/液压油）也要能选中 */
+    ((window.LAIKE_DASHBOARD_DATA && window.LAIKE_DASHBOARD_DATA.rows) || []).forEach(function(row) {
+      var c = String(row.品类 || '').trim();
+      if (c && cats.indexOf(c) < 0) cats.push(c);
+    });
+    if (r.品类 && cats.indexOf(r.品类) < 0) cats.push(r.品类);
     var catOpts = cats.map(function(c) { return '<option' + (c === r.品类 ? ' selected' : '') + '>' + c + '</option>'; }).join('');
     return '<tr style="background:#fffde6;">' +
       '<td><select class="edit-input" data-field="品类">' + catOpts + '</select></td>' +
