@@ -434,7 +434,7 @@
     }
     if (rows.length) {
       html += '<div class="table-wrap" style="max-height:420px"><table><thead><tr>' +
-        '<th>订单号(出库单)</th><th>ID号</th><th>GY号 / SKU</th><th>产品名称</th><th>本次发货数量</th><th>匹配模式</th><th>FIFO分配明细</th><th>扣减后剩余</th><th>状态</th><th>操作</th>' +
+        '<th>订单号(出库单)</th><th>匹配订单号</th><th>ID号</th><th>GY号 / SKU</th><th>产品名称</th><th>本次发货数量</th><th>匹配模式</th><th>FIFO分配明细</th><th>扣减后剩余</th><th>状态</th><th>操作</th>' +
         '</tr></thead><tbody>';
       rows.forEach(function(r, i) {
         var remainText = r.matched ? num(r.扣减后剩余库存) : '未匹配';
@@ -451,8 +451,12 @@
             fifoText += '<br><span class="neg">库存不足，未分配' + num(r.未分配数量) + '个</span>';
           }
         }
+        var matchedOrderText = (r.matched && r.fifoAllocations && r.fifoAllocations.length)
+          ? r.fifoAllocations.map(function(a) { return esc(a.订单号) + (a.分配数量 != null ? ' ×' + num(a.分配数量) : ''); }).join('<br>')
+          : (r.matched ? esc(r.订单号 || '') : '<span class="neg">未匹配</span>');
         html += '<tr>' +
           '<td><input class="preview-input mono" data-ship-field="订单号" data-ship-index="' + i + '" value="' + esc(r.订单号) + '" placeholder="(空则FIFO自动匹配)"></td>' +
+          '<td class="mono" style="font-size:12px;line-height:1.6">' + matchedOrderText + '</td>' +
           '<td><input class="preview-input mono" data-ship-field="ID" data-ship-index="' + i + '" value="' + esc(r.ID) + '"></td>' +
           '<td><input class="preview-input mono" data-ship-field="SKU编码" data-ship-index="' + i + '" value="' + esc(r.SKU编码) + '"></td>' +
           '<td><input class="preview-input" data-ship-field="产品名称" data-ship-index="' + i + '" value="' + esc(r.产品名称) + '"></td>' +
@@ -491,7 +495,7 @@
     var cols = exportCtx.cols || {};
     var previewRows = exportCtx.previewRows || [];
     var fileName = exportCtx.fileName || '出货表';
-    var orderNoCol = cols.orderNo;     /* B列 */
+    var orderNoCol = cols.orderNo >= 0 ? cols.orderNo : 1;   /* B列（默认第2列） */
     var shipQtyCol = cols.shipQty;     /* 发货数量列 */
     var qtyCol = headers.length ? findCol(headers, ['数量']) : -1;
     var skuCol = cols.sku;              /* H列 */
@@ -513,13 +517,21 @@
       var XLSX_LIB = STYLE_LIB || window.XLSX;
       /* ====== Sheet1: 原出库单（保留全部行与列，仅B列填订单号、H列填GY，拆单时插入行+高亮） ====== */
       var aoa = [];
-      var colCount = 15;
+      /* 按原表最大列数输出，保证导出模版与上传的出库单完全一致 */
+      var rawMax = 0;
+      if (rawRows) rawRows.forEach(function(r) { if (r && r.length > rawMax) rawMax = r.length; });
+      var colCount = Math.max(15, rawMax);
       var DEFAULT_HDR = ['预订单号&型号', '预订单IBOC号码', '我司抬头', '日期', '货品名称', '工厂发货抬头', '我司抬头', '匹配型号', '规格', '地名', '收件人信息', '单位', '数量', '辅助数量', '发货数量'];
       if (rawRows && rawRows[headerIdx]) {
+        /* 表头之前若有标题行，原样保留 */
+        for (var pi = 0; pi < headerIdx; pi++) {
+          var pre = (rawRows[pi] || []).slice();
+          while (pre.length < colCount) pre.push('');
+          aoa.push(pre);
+        }
         var hdr = rawRows[headerIdx].slice();
         while (hdr.length < colCount) hdr.push('');
         aoa.push(hdr);
-        colCount = Math.max(colCount, hdr.length);
       } else {
         aoa.push(DEFAULT_HDR.slice());
       }
@@ -609,7 +621,7 @@
       }
 
       var wb = XLSX_LIB.utils.book_new();
-      XLSX_LIB.utils.book_append_sheet(wb, ws, '出库单(已填订单号)');
+      XLSX_LIB.utils.book_append_sheet(wb, ws, '出库单');
 
       /* ====== Sheet2: SKU剩余数量 ====== */
       var skuMap = {};
