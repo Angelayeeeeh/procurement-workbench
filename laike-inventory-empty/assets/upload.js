@@ -379,39 +379,20 @@
     item.产品名称 = item.产品名称 || '';
     item.fifoAllocations = [];
 
-    /* 1. 先尝试订单号+ID（无ID时退回订单号+GY型号）精确匹配 */
+    /* 1. 先尝试订单号+ID（无ID时退回订单号+GY型号）精确匹配 —— 严格按用户指定的订单号扣，不动 */
     var idx = findDashboardRowIndex(item.订单号, item.ID, item.SKU编码);
     if (idx >= 0) {
       var base = data.rows[idx];
       var allocated = fifoAllocated[idx] || 0;
       var remain = Number(base.工厂剩余数量 || 0) - allocated;
-      var firstAlloc = Math.min(remain, qty);
-      fifoAllocated[idx] = allocated + firstAlloc;
-      item.fifoAllocations.push({ index: idx, 订单号: base.订单号, 分配数量: firstAlloc, 分配前剩余: remain, 分配后剩余: remain - firstAlloc });
-      item.产品名称 = item.产品名称 || base.产品名称 || '';
-      var remainQty = qty - firstAlloc;
-      /* 剩余量继续按 ID FIFO 跨单扣（精确匹配的订单不够扣时自动延伸到同 ID 的其他订单） */
-      if (remainQty > 0 && (item.ID || item.SKU编码)) {
-        var fifoRows = findFIFORowsByKey(item.ID, item.SKU编码, data, fifoAllocated);
-        for (var k = 0; k < fifoRows.length && remainQty > 0; k++) {
-          var ri = fifoRows[k];
-          if (ri === idx) continue;  /* 跳过已处理的精确匹配行 */
-          var row2 = data.rows[ri];
-          var alreadyAlloc2 = fifoAllocated[ri] || 0;
-          var avail2 = Number(row2.工厂剩余数量 || 0) - alreadyAlloc2;
-          if (avail2 <= 0) continue;
-          var alloc2 = Math.min(avail2, remainQty);
-          fifoAllocated[ri] = alreadyAlloc2 + alloc2;
-          item.fifoAllocations.push({ index: ri, 订单号: row2.订单号, 分配数量: alloc2, 分配前剩余: avail2, 分配后剩余: avail2 - alloc2 });
-          remainQty -= alloc2;
-        }
-      }
-      var totalAfterMatch = item.fifoAllocations.reduce(function(s, a) { return s + a.分配后剩余; }, 0);
-      item.原剩余库存 = item.fifoAllocations.reduce(function(s, a) { return s + a.分配前剩余; }, 0);
-      item.扣减后剩余库存 = totalAfterMatch;
-      item.未分配数量 = remainQty;
+      item.targetIndex = idx;
       item.matched = true;
-      item.匹配模式 = item.fifoAllocations.length > 1 ? ('精确匹配+FIFO跨' + item.fifoAllocations.length + '单') : '精确匹配';
+      item.匹配模式 = '精确匹配';
+      item.产品名称 = item.产品名称 || base.产品名称 || '';
+      item.原剩余库存 = remain;
+      item.扣减后剩余库存 = remain - qty;
+      fifoAllocated[idx] = allocated + qty;
+      item.fifoAllocations.push({ index: idx, 订单号: base.订单号, 分配数量: qty, 分配前剩余: remain, 分配后剩余: remain - qty });
       return item;
     }
 
