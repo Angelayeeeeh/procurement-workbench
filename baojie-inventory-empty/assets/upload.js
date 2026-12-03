@@ -553,6 +553,11 @@
       var highlightRows = [];
 
       if (rawRows && rawRows.length > headerIdx + 1) {
+        /* 计算上月标记：例如 2026-12 上传时 → "26年11月出库" */
+        var _now = new Date();
+        var _lm = new Date(_now.getFullYear(), _now.getMonth() - 1, 1);
+        var lastMonthTag = String(_lm.getFullYear()).slice(-2) + '年' + String(_lm.getMonth() + 1) + '月出库';
+        var remarkColIdx = 18;  /* S 列（A=0 ... S=18） */
         for (var ri = headerIdx + 1; ri < rawRows.length; ri++) {
           var rawRow = (rawRows[ri] || []).slice();
           if (!rawRow.length) continue;
@@ -561,15 +566,21 @@
           if (!hasContent) continue;
           var rowNo = ri + 1;
           var pv = previewByRowNo[rowNo];
+          /* 原始 B 列订单号是否为空（空 = FIFO 自动匹配） */
+          var origOrderNo = String(rawRow[orderNoCol] || '').trim();
+          var fifoAutoMatched = !origOrderNo && pv && pv.matched && pv.fifoAllocations && pv.fifoAllocations.length > 0;
+          var skuNotMaterial = !(pv && pv.SKU编码 && /物料/i.test(pv.SKU编码)) && !(/物料/i.test(String(rawRow[productCol >= 0 ? productCol : 4] || '')));
           /* 确保 rawRow 长度足够 */
           while (rawRow.length < colCount) rawRow.push('');
 
           if (pv && pv.matched && pv.fifoAllocations && pv.fifoAllocations.length > 0) {
             var allocs = pv.fifoAllocations;
+            var fifoRemark = fifoAutoMatched && skuNotMaterial ? lastMonthTag : '';
             if (allocs.length === 1) {
               /* 单订单：原行不动，只填B和H */
               if (orderNoCol >= 0) rawRow[orderNoCol] = allocs[0].订单号;
               if (skuCol >= 0) rawRow[skuCol] = pv.SKU编码 || '';
+              if (fifoRemark) rawRow[remarkColIdx] = fifoRemark;
               aoa.push(rawRow);
             } else {
               /* FIFO跨多单：原行填第一单（数量改为第一单分配量），后续单各插入一行+高亮 */
@@ -578,6 +589,7 @@
               if (skuCol >= 0) rawRow[skuCol] = pv.SKU编码 || '';
               if (qtyCol >= 0) rawRow[qtyCol] = first.分配数量;
               if (shipQtyCol >= 0 && shipQtyCol !== qtyCol) rawRow[shipQtyCol] = first.分配数量;
+              if (fifoRemark) rawRow[remarkColIdx] = fifoRemark;
               aoa.push(rawRow);
               /* 插入后续订单行 */
               for (var ai = 1; ai < allocs.length; ai++) {
@@ -585,6 +597,7 @@
                 if (orderNoCol >= 0) insRow[orderNoCol] = allocs[ai].订单号;
                 if (qtyCol >= 0) insRow[qtyCol] = allocs[ai].分配数量;
                 if (shipQtyCol >= 0 && shipQtyCol !== qtyCol) insRow[shipQtyCol] = allocs[ai].分配数量;
+                if (fifoRemark) insRow[remarkColIdx] = fifoRemark;
                 aoa.push(insRow);
                 highlightRows.push(aoa.length - 1);
               }
