@@ -103,16 +103,19 @@
   }
 
   function findCol(headers, keywords) {
-    for (var i = 0; i < headers.length; i++) {
-      var h = String(headers[i] || '').trim().toLowerCase();
-      for (var j = 0; j < keywords.length; j++) {
-        if (h === keywords[j].toLowerCase()) return i;
+    /* 先按 keyword 优先级扫（第一个 keyword 优先级最高），再按列顺序扫，避免列顺序盖过 keyword 优先级 */
+    for (var j = 0; j < keywords.length; j++) {
+      var kw = String(keywords[j] || '').trim().toLowerCase();
+      for (var i = 0; i < headers.length; i++) {
+        var h = String(headers[i] || '').trim().toLowerCase();
+        if (h === kw) return i;
       }
     }
-    for (var i = 0; i < headers.length; i++) {
-      var h = String(headers[i] || '').trim().toLowerCase();
-      for (var j = 0; j < keywords.length; j++) {
-        if (h.indexOf(keywords[j].toLowerCase()) >= 0) return i;
+    for (var j = 0; j < keywords.length; j++) {
+      var kw2 = String(keywords[j] || '').trim().toLowerCase();
+      for (var i = 0; i < headers.length; i++) {
+        var h2 = String(headers[i] || '').trim().toLowerCase();
+        if (h2.indexOf(kw2) >= 0) return i;
       }
     }
     return -1;

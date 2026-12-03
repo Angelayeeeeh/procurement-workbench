@@ -103,16 +103,19 @@
   }
 
   function findCol(headers, keywords) {
-    for (var i = 0; i < headers.length; i++) {
-      var h = String(headers[i] || '').trim().toLowerCase();
-      for (var j = 0; j < keywords.length; j++) {
-        if (h === keywords[j].toLowerCase()) return i;
+    /* 先按 keyword 优先级扫（第一个 keyword 优先级最高），再按列顺序扫，避免列顺序盖过 keyword 优先级 */
+    for (var j = 0; j < keywords.length; j++) {
+      var kw = String(keywords[j] || '').trim().toLowerCase();
+      for (var i = 0; i < headers.length; i++) {
+        var h = String(headers[i] || '').trim().toLowerCase();
+        if (h === kw) return i;
       }
     }
-    for (var i = 0; i < headers.length; i++) {
-      var h = String(headers[i] || '').trim().toLowerCase();
-      for (var j = 0; j < keywords.length; j++) {
-        if (h.indexOf(keywords[j].toLowerCase()) >= 0) return i;
+    for (var j = 0; j < keywords.length; j++) {
+      var kw2 = String(keywords[j] || '').trim().toLowerCase();
+      for (var i = 0; i < headers.length; i++) {
+        var h2 = String(headers[i] || '').trim().toLowerCase();
+        if (h2.indexOf(kw2) >= 0) return i;
       }
     }
     return -1;
@@ -868,7 +871,7 @@
           总金额: cols.totalAmount >= 0 ? parseNumberLike(r[cols.totalAmount]) : 0,
           客户: cols.customer >= 0 ? String(r[cols.customer] || '').trim() : '',
           抬头: cols.entity >= 0 ? String(r[cols.entity] || '').trim() : '',
-          工厂: cols.factory >= 0 ? String(r[cols.factory] || '').trim() : '宝捷',
+          工厂: cols.factory >= 0 ? String(r[cols.factory] || '').trim() : '小松',
           单位: cols.unit >= 0 ? String(r[cols.unit] || '').trim() : ''
         });
       }
@@ -923,7 +926,7 @@
         总金额: parseNumberLike(o.总金额),
         客户: o.客户,
         抬头: o.抬头,
-        工厂: o.工厂 || '宝捷',
+        工厂: o.工厂 || '小松',
         单位: o.单位,
         行数: 1
       };
@@ -986,7 +989,7 @@
     }
     var noCatCount = rows.filter(function(r) { return !r.品类; }).length;
     var submitDisabled = !rows.length || noCatCount > 0;
-    var hint = noCatCount > 0 ? '有 <strong>' + noCatCount + '</strong> 行未选择品类，请选择品类后再提交' : '可先修改或删除错误行；确认提交后只追加或累计，不覆盖历史订单';
+    var hint = noCatCount > 0 ? '有 <strong>' + noCatCount + '</strong> 行未选择品类，请选择品类后再提交' : '「确认提交」= 累加；「以本次上传为准」= 整表覆盖（已发货自动保留）；「只更新单价」= 按订单+ID逐单改单价；「只改品类」= 仅改品类；「按表格校准」= 单价+已发货逐行校准，不改工厂总订单';
     var autoCatHtml =
       (state.autoCategory
         ? '<span style="margin-right:12px;font-size:13px;color:var(--accent)">从文件名识别到品类：<strong>' + esc(state.autoCategory) + '</strong></span>'
@@ -997,11 +1000,19 @@
     html += '<div class="update-bar">' +
       '<div style="margin-bottom:8px">' + autoCatHtml + '</div>' +
       '<button class="btn-primary" id="applyOrderBtn"' + (submitDisabled ? ' disabled' : '') + '>确认提交新增订单</button>' +
+      '<button class="btn-primary" id="categoryOnlyBtn"' + (submitDisabled ? ' disabled' : '') + ' style="background:#0f766e;border-color:#0f766e;margin-left:8px;">只改品类（不动库存）</button>' +
+      '<button class="btn-primary" id="priceOnlyBtn"' + (submitDisabled ? ' disabled' : '') + ' style="background:#7c3aed;border-color:#7c3aed;margin-left:8px;">只更新单价（按订单+ID）</button>' +
+      '<button class="btn-primary" id="reconcileBtn"' + (submitDisabled ? ' disabled' : '') + ' style="background:#b45309;border-color:#b45309;margin-left:8px;">按表格校准（单价+已发货）</button>' +
+      '<button class="btn-primary" id="rebuildOrderBtn"' + (submitDisabled ? ' disabled' : '') + ' style="background:#c2410c;border-color:#c2410c;margin-left:8px;">以本次上传为准（覆盖订单）</button>' +
       '<button id="cancelUpdateBtn">取消</button>' +
       '<span class="hint">' + hint + '</span>' +
       '</div>';
     showPreview('ok', html);
     document.getElementById('applyOrderBtn').addEventListener('click', function() { applyOrderUpdate(); });
+    document.getElementById('categoryOnlyBtn').addEventListener('click', function() { applyOrderCategoryOnly(); });
+    document.getElementById('priceOnlyBtn').addEventListener('click', function() { applyOrderPriceOnly(); });
+    document.getElementById('reconcileBtn').addEventListener('click', function() { applyOrderReconcile(); });
+    document.getElementById('rebuildOrderBtn').addEventListener('click', function() { applyOrderRebuild(); });
     document.getElementById('cancelUpdateBtn').addEventListener('click', clearPreview);
     var autoFillBtn = document.getElementById('autoFillCatBtn');
     if (autoFillBtn) {
@@ -1120,7 +1131,34 @@
     setTimeout(clearPreview, 5000);
   }
 
+  /* 合并历史遗留的完全重复行（同一 品类+订单号+ID 或 品类+订单号+SKU 被拆成多行） */
+  function mergeDuplicateRows(data) {
+    var seen = {};
+    var out = [];
+    var merged = 0;
+    (data.rows || []).forEach(function(r) {
+      var key = rowKey(r);
+      var hit = seen[key];
+      if (hit) {
+        hit.工厂总订单 = Number(hit.工厂总订单 || 0) + Number(r.工厂总订单 || 0);
+        hit.已发货数量 = Number(hit.已发货数量 || 0) + Number(r.已发货数量 || 0);
+        hit.总金额 = Number(hit.总金额 || 0) + Number(r.总金额 || 0);
+        hit.订单原始行数 = Number(hit.订单原始行数 || 0) + Number(r.订单原始行数 || 0);
+        if ((!hit.单价 || hit.单价 === 0) && r.单价) hit.单价 = r.单价;
+        if (!hit.产品名称 && r.产品名称) hit.产品名称 = r.产品名称;
+        if (!hit.ID && r.ID) hit.ID = r.ID;
+        merged++;
+        return;
+      }
+      seen[key] = r;
+      out.push(r);
+    });
+    if (merged) data.rows = out;
+    return merged;
+  }
+
   function rebuildSummaries(data) {
+    mergeDuplicateRows(data);
     data.rows.forEach(function(r) {
       r.工厂剩余数量 = r.工厂总订单 - r.已发货数量;
       r.发货进度 = r.工厂总订单 > 0 ? r.已发货数量 / r.工厂总订单 : 0;
@@ -1195,6 +1233,333 @@
     data.skuSummary = Object.values(skuMap).sort(function(a, b) { return b.工厂总订单 - a.工厂总订单; });
   }
 
+  function applyOrderReconcile() {
+    var data = window.LAIKE_DASHBOARD_DATA;
+    var previewRows = state.orderPreviewRows || [];
+    if (!previewRows.length) return;
+    var infoMap = {};
+    previewRows.forEach(function(o) {
+      var key = rowKey(o);
+      var p = parseNumberLike(o.单价);
+      var hasShip = !(o.已发货数量 === null || o.已发货数量 === undefined || o.已发货数量 === '');
+      if (!infoMap[key]) infoMap[key] = { price: 0, ship: null };
+      if (p > 0) infoMap[key].price = p;
+      if (hasShip) infoMap[key].ship = parseNumberLike(o.已发货数量);
+    });
+    var keys = Object.keys(infoMap).filter(function(k) {
+      return infoMap[k].price > 0 || infoMap[k].ship !== null;
+    });
+    if (!keys.length) {
+      showPreview('error', '本次上传文件里既没有「单价」也没有「已发货数量/出库数量」列，无法校准。');
+      return;
+    }
+    var hasShipCol = keys.some(function(k) { return infoMap[k].ship !== null; });
+    /* 先合并历史重复行，避免同一订单号+型号被写两遍 */
+    mergeDuplicateRows(data);
+    var matched = 0, priceChanged = 0, shipChanged = 0, hit = {};
+    data.rows.forEach(function(r) {
+      var key = rowKey(r);
+      var info = infoMap[key];
+      if (!info) return;
+      hit[key] = true;
+      matched++;
+      if (info.price > 0 && Math.abs(Number(r.单价 || 0) - info.price) > 0.0001) {
+        r.单价 = info.price;
+        priceChanged++;
+      }
+      if (info.ship !== null && Math.abs(Number(r.已发货数量 || 0) - info.ship) > 0.0001) {
+        r.已发货数量 = info.ship;
+        shipChanged++;
+      }
+    });
+    var missing = keys.filter(function(k) { return !hit[k]; });
+    if (!matched) {
+      showPreview('error', '上传表的「订单号+型号」在系统里一条都没匹配上，未做任何修改。');
+      return;
+    }
+    var ok = window.confirm(
+      '确认按本次上传校准？\n\n' +
+      '· 按「订单号 + 型号(GY号)」逐行对应\n' +
+      '· 单价 = 表里该行自己的成本单价\n' +
+      (hasShipCol ? '· 已发货数量 = 表里该行的「出库数量」\n' : '· 表中未包含已发货数量列，本次只校准单价\n') +
+      '· 工厂总订单数量不变，出货流水不变\n' +
+      '· 剩余数量 = 工厂总订单 - 已发货数量，会自动重算\n\n' +
+      '将匹配 ' + matched + ' 行，其中单价改动 ' + priceChanged + ' 行，已发货数量改动 ' + shipChanged + ' 行。'
+    );
+    if (!ok) return;
+    data.meta.generatedAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    rebuildSummaries(data);
+    window.LAIKE_APP.refresh();
+    clearPreview();
+    state.orderPreviewRows = [];
+    setSaveStatus('已按表格校准单价与已发货数量，待一键保存', 'bad');
+    var msg = '<div class="preview-header"><h3>校准完成（工厂总订单未改动）</h3>' +
+      '<p>匹配到 <strong>' + matched + '</strong> 行；单价改动 <strong>' + priceChanged + '</strong> 行，已发货数量改动 <strong>' + shipChanged + '</strong> 行。剩余数量已按「工厂总订单 − 已发货数量」重新计算。</p>';
+    if (missing.length) msg += '<p>有 <strong>' + missing.length + '</strong> 个「订单号+型号」在系统中不存在，已跳过。</p>';
+    msg += '<p>当前只是页面数据，请点击顶部「一键保存」写入本地浏览器。</p></div>';
+    showPreview('success', msg);
+  }
+
+  /* 仅按订单号+SKU 更新单价：数量/已发货/剩余数量/出货流水 一律不动 */
+  function applyOrderPriceOnly() {
+    var data = window.LAIKE_DASHBOARD_DATA;
+    var previewRows = state.orderPreviewRows || [];
+    if (!previewRows.length) return;
+    var priceMap = {};
+    var conflict = 0;
+    previewRows.forEach(function(o) {
+      var p = parseNumberLike(o.单价);
+      if (!(p > 0)) return;
+      var key = rowKey(o);
+      if (priceMap[key] === undefined) priceMap[key] = p;
+      else if (Math.abs(priceMap[key] - p) > 0.0001) conflict++;
+    });
+    var keys = Object.keys(priceMap);
+    if (!keys.length) {
+      showPreview('error', '本次上传文件里没有读到单价，请确认表格有「单价」列且已填值。');
+      return;
+    }
+    var changed = 0;
+    var matched = 0;
+    var hit = {};
+    data.rows.forEach(function(r) {
+      var key = rowKey(r);
+      if (priceMap[key] === undefined) return;
+      hit[key] = true;
+      matched++;
+      if (Math.abs(Number(r.单价 || 0) - priceMap[key]) > 0.0001) {
+        r.单价 = priceMap[key];
+        changed++;
+      }
+    });
+    var missingKeys = keys.filter(function(k) { return !hit[k]; });
+    if (!matched) {
+      showPreview('error', '上传表中的「订单号+型号」在系统里一条都没匹配上，未做任何修改。请确认订单号与系统内一致。');
+      return;
+    }
+    var ok = window.confirm(
+      '确认按本次上传更新单价？\n\n' +
+      '· 按「订单号 + 型号(GY号)」逐行对应，每个订单用自己那一行的单价\n' +
+      '· 只改单价，不改数量\n' +
+      '· 工厂总订单、已发货数量、工厂剩余数量、出货流水 全部不动\n\n' +
+      '将匹配 ' + matched + ' 行，其中 ' + changed + ' 行单价会被更新。'
+    );
+    if (!ok) return;
+    data.meta.generatedAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    rebuildSummaries(data);
+    window.LAIKE_APP.refresh();
+    clearPreview();
+    state.orderPreviewRows = [];
+    setSaveStatus('单价已按订单更新，待一键保存', 'bad');
+    var msg = '<div class="preview-header"><h3>单价更新完成（数量与出货未改动）</h3>' +
+      '<p>匹配到 <strong>' + matched + '</strong> 行，其中 <strong>' + changed + '</strong> 行单价已按「订单号+型号」对应的价格更新。工厂总订单、已发货数量、工厂剩余数量、出货流水均未改动。</p>';
+    if (missingKeys.length) msg += '<p>另有 <strong>' + missingKeys.length + '</strong> 个「订单号+型号」在系统中不存在，已跳过。</p>';
+    if (conflict) msg += '<p>提示：上传表中 <strong>' + conflict + '</strong> 行存在同一订单号+型号对应多个单价的情况，已按第一条为准。</p>';
+    msg += '<p>当前只是页面数据，请点击顶部「一键保存」写入本地浏览器。</p></div>';
+    showPreview('success', msg);
+  }
+
+  /* 仅修正品类：只改现有订单行的品类，数量/已发货/剩余库存一律不动 */
+  function applyOrderCategoryOnly() {
+    var data = window.LAIKE_DASHBOARD_DATA;
+    var previewRows = state.orderPreviewRows || [];
+    if (!previewRows.length) return;
+    var noCat = previewRows.filter(function(r) { return !r.品类; });
+    if (noCat.length) {
+      showPreview('error', '有 ' + noCat.length + ' 行未选择品类，请选择品类后再提交。');
+      return;
+    }
+    var catMap = {};
+    var conflict = 0;
+    previewRows.forEach(function(o) {
+      var key = rowKey(o);
+      if (!catMap[key]) catMap[key] = o.品类;
+      else if (catMap[key] !== o.品类) conflict++;
+    });
+    var changed = 0;
+    var matched = 0;
+    var hit = {};
+    data.rows.forEach(function(r) {
+      var key = rowKey(r);
+      var cat = catMap[key];
+      if (!cat) return;
+      hit[key] = true;
+      matched++;
+      if (r.品类 !== cat) {
+        r.品类 = cat;
+        changed++;
+      }
+    });
+    var missingKeys = Object.keys(catMap).filter(function(k) { return !hit[k]; });
+    if (!matched) {
+      showPreview('error', '上传表中的「订单号+SKU」在系统里一条都没匹配上，未做任何修改。请确认订单号的格式与系统一致。');
+      return;
+    }
+    var ok = window.confirm(
+      '确认只修改品类？\n\n' +
+      '· 只改现有订单行的「品类」字段\n' +
+      '· 工厂总订单、已发货数量、工厂剩余数量、单价、金额 全部保持不变\n' +
+      '· 不新增订单行，不删除订单行\n\n' +
+      '将匹配 ' + matched + ' 行，其中 ' + changed + ' 行品类会被修改。'
+    );
+    if (!ok) return;
+    data.meta.generatedAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    rebuildSummaries(data);
+    window.LAIKE_APP.refresh();
+    clearPreview();
+    state.orderPreviewRows = [];
+    setSaveStatus('品类已修正，待一键保存', 'bad');
+    var msg = '<div class="preview-header"><h3>品类修改完成（库存未改动）</h3>' +
+      '<p>匹配到 <strong>' + matched + '</strong> 行，其中 <strong>' + changed + '</strong> 行品类已改为本次上传的值。工厂总订单、已发货数量、工厂剩余数量、单价、金额均未改动。</p>';
+    if (missingKeys.length) msg += '<p>另有 <strong>' + missingKeys.length + '</strong> 个「订单号+SKU」在系统中不存在，已跳过（不会新增行）。</p>';
+    if (conflict) msg += '<p>提示：上传表中 <strong>' + conflict + '</strong> 行存在同一订单号+SKU对应多个品类的情况，已按第一条为准。</p>';
+    msg += '<p>当前只是页面数据，请点击顶部「一键保存」写入本地浏览器。</p></div>';
+    showPreview('success', msg);
+  }
+
+  /* 以本次上传为准：整表覆盖订单数据，已发货等状态按「订单号+SKU」保留 */
+  function applyOrderRebuild() {
+    var data = window.LAIKE_DASHBOARD_DATA;
+    var previewRows = state.orderPreviewRows || [];
+    if (!previewRows.length) return;
+    var noCat = previewRows.filter(function(r) { return !r.品类; });
+    if (noCat.length) {
+      showPreview('error', '有 ' + noCat.length + ' 行未选择品类，请选择品类后再提交。');
+      return;
+    }
+    var ok = window.confirm(
+      '确认「以本次上传为准」覆盖订单数据？\n\n' +
+      '· 现有订单行将被本次上传的表格整体替换（旧订单行全部清除）\n' +
+      '· 已发货数量 / 出货次数 / 最晚发货 / 出货去向 会按「订单号 + SKU」自动保留\n' +
+      '· 品类、数量、单价、总金额全部以本次上传为准\n' +
+      '· 出货流水、未匹配记录、导出记录保持不变\n\n' +
+      '覆盖前会自动留存一份快照，可在完成后点「撤销本次覆盖」恢复。'
+    );
+    if (!ok) return;
+
+    /* 1. 汇总旧的发货状态，按 订单号|SKU 建立索引 */
+    var shipMap = {};
+    (data.rows || []).forEach(function(r) {
+      var key = rowKey(r);
+      if (!shipMap[key]) shipMap[key] = { 已发货数量: 0, 出货次数: 0, 最晚发货: '', 出货去向: '' };
+      var s = shipMap[key];
+      s.已发货数量 += Number(r.已发货数量 || 0);
+      s.出货次数 += Number(r.出货次数 || 0);
+      s.最晚发货 = latestDate(s.最晚发货, r.最晚发货 ? [r.最晚发货] : []);
+      if (String(r.出货去向 || '').length > s.出货去向.length) s.出货去向 = String(r.出货去向 || '');
+    });
+
+    /* 2. 覆盖前留快照 */
+    try {
+      localStorage.setItem('laike_inventory_dashboard_pre_rebuild_v1', JSON.stringify(data));
+    } catch (e) {}
+
+    /* 3. 按 品类|订单号|SKU 归并本次上传行 */
+    var grouped = {};
+    previewRows.forEach(function(o) {
+      if (!o.订单号 && !o.SKU编码 && !parseNumberLike(o.数量)) return;
+      var key = o.品类 + '|' + o.订单号 + '|' + o.SKU编码;
+      if (!grouped[key]) grouped[key] = { 品类: o.品类, 订单号: o.订单号, 订单日期: o.订单日期, SKU编码: o.SKU编码, 型号: o.型号, 品名: o.品名, 产品名称: o.品名, 数量: 0, 单价: o.单价, 总金额: 0, 客户: o.客户, 抬头: o.抬头, 工厂: o.工厂, 单位: o.单位, 行数: 0 };
+      grouped[key].数量 += parseNumberLike(o.数量);
+      grouped[key].总金额 += parseNumberLike(o.总金额);
+      grouped[key].行数++;
+    });
+
+    /* 4. 生成新的订单行 */
+    var newRows = [];
+    Object.values(grouped).forEach(function(g) {
+      var key = rowKey(g);
+      var ship = shipMap[shipKey];
+      if (ship) delete shipMap[shipKey];
+      var shipped = ship ? ship.已发货数量 : 0;
+      var total = g.数量;
+      newRows.push({
+        品类: g.品类,
+        工厂: g.工厂,
+        订单号: g.订单号,
+        订单日期: g.订单日期,
+        SKU编码: g.SKU编码,
+        型号: g.型号,
+        产品名称: g.产品名称,
+        品名: g.品名,
+        客户: g.客户,
+        抬头: g.抬头,
+        单位: g.单位,
+        单价: g.单价,
+        总金额: g.总金额,
+        工厂总订单: total,
+        已发货数量: shipped,
+        工厂剩余数量: total - shipped,
+        发货进度: total > 0 ? shipped / total : 0,
+        状态: shipped <= 0 ? '待发货' : shipped > total ? '超发异常' : shipped >= total ? '全部发完' : '部分发货',
+        出货次数: ship ? ship.出货次数 : 0,
+        最晚发货: ship ? ship.最晚发货 : '',
+        出货去向: ship ? ship.出货去向 : '',
+        订单原始行数: g.行数
+      });
+    });
+
+    data.rows = newRows;
+    data.meta.orderSource = state.orderPreviewFileName || state.orderFileName || '用户重新上传订单表（覆盖）';
+    data.meta.orderRows = previewRows.length;
+    data.meta.generatedAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    rebuildSummaries(data);
+    window.LAIKE_APP.refresh();
+    clearPreview();
+    state.orderPreviewRows = [];
+    setSaveStatus('订单已按本次上传覆盖重建，待一键保存', 'bad');
+    showPreview('success', '<div class="preview-header"><h3>订单已按本次上传覆盖重建</h3>' +
+      '<p>共重建 <strong>' + newRows.length + '</strong> 个「品类+订单号+SKU」行，品类与数量全部以本次上传为准，已发货数量已按订单号+SKU 自动保留。工厂总订单 <strong>' + num(data.summary.工厂总订单) + '</strong>，已发货 <strong>' + num(data.summary.已发货数量) + '</strong>，工厂剩余 <strong>' + num(data.summary.工厂剩余数量) + '</strong>。</p>' +
+      '<p>当前只是页面数据，请点击顶部「一键保存」写入本地浏览器。</p>' +
+      '<p><button class="btn-primary" id="restorePreRebuildBtn" type="button">撤销本次覆盖</button></p></div>');
+    var restoreBtn = document.getElementById('restorePreRebuildBtn');
+    if (restoreBtn) restoreBtn.addEventListener('click', restorePreRebuildData);
+  }
+
+  function restorePreRebuildData() {
+    var raw = null;
+    try { raw = localStorage.getItem('laike_inventory_dashboard_pre_rebuild_v1'); } catch (e) {}
+    if (!raw) {
+      showPreview('error', '未找到覆盖前的快照，无法撤销。');
+      return;
+    }
+    try {
+      window.LAIKE_DASHBOARD_DATA = JSON.parse(raw);
+      window.LAIKE_APP.refresh();
+      clearPreview();
+      setSaveStatus('已恢复到覆盖前的订单数据，请确认后点击「一键保存」', 'bad');
+      showPreview('success', '<div class="preview-header"><h3>已恢复到覆盖前的订单数据</h3><p>当前只是页面数据，请点击顶部「一键保存」写入本地浏览器。如果不想要这次恢复，刷新页面即可回到覆盖后的数据。</p></div>');
+    } catch (err) {
+      showPreview('error', '恢复失败：' + (err && err.message ? err.message : err));
+    }
+  }
+
+  /* 合并历史遗留的完全重复行（同一 品类+订单号+SKU 被拆成多行） */
+  function mergeDuplicateRows(data) {
+    var seen = {};
+    var out = [];
+    var merged = 0;
+    (data.rows || []).forEach(function(r) {
+      var key = rowKey(r);
+      var hit = seen[key];
+      if (hit) {
+        hit.工厂总订单 = Number(hit.工厂总订单 || 0) + Number(r.工厂总订单 || 0);
+        hit.已发货数量 = Number(hit.已发货数量 || 0) + Number(r.已发货数量 || 0);
+        hit.总金额 = Number(hit.总金额 || 0) + Number(r.总金额 || 0);
+        hit.订单原始行数 = Number(hit.订单原始行数 || 0) + Number(r.订单原始行数 || 0);
+        if ((!hit.单价 || hit.单价 === 0) && r.单价) hit.单价 = r.单价;
+        if (!hit.产品名称 && r.产品名称) hit.产品名称 = r.产品名称;
+        merged++;
+        return;
+      }
+      seen[key] = r;
+      out.push(r);
+    });
+    if (merged) data.rows = out;
+    return merged;
+
+  }
+
   function showPreview(type, html) {
     var el = activePreviewEl();
     el.style.display = 'block';
@@ -1241,7 +1606,7 @@
   var MANUAL_CATEGORIES = ['润滑油', '制动液', '空调套装', '防冻液', '柴机油'];
 
   function emptyManualRow() {
-    return { 品类: '', 工厂: '宝捷', 订单号: '', SKU编码: '', 产品名称: '', 下单数量: 0 };
+    return { 品类: '', 工厂: '小松', 订单号: '', SKU编码: '', 产品名称: '', 下单数量: 0 };
   }
 
   function manualRowStatus(row) {
@@ -1370,7 +1735,7 @@
       } else {
         data.rows.push({
           品类: g.品类,
-          工厂: g.工厂 || '宝捷',
+          工厂: g.工厂 || '小松',
           订单号: g.订单号,
           订单日期: '',
           SKU编码: g.SKU编码,
