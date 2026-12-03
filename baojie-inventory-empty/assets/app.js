@@ -1,6 +1,6 @@
 (function() {
-  var STORAGE_KEY = 'laike_inventory_dashboard_saved_data_v1_baojie';
-  var BACKUP_KEY = 'laike_inventory_dashboard_backup_v1_baojie';
+  var STORAGE_KEY = 'laike_inventory_dashboard_saved_data_v1';
+  var BACKUP_KEY = 'laike_inventory_dashboard_backup_v1';
   function nowText() {
     return new Date().toISOString().slice(0, 16).replace('T', ' ');
   }
@@ -323,7 +323,12 @@
 
     orderBody.innerHTML = data.orderSummary.map(function(r) {
       var remainCls = r.工厂剩余数量 <= 0 ? ' neg' : '';
-      return '<tr><td class="mono">' + esc(r.订单号) + '</td><td class="num' + remainCls + '">' + num(r.工厂剩余数量) + '</td><td class="num">¥' + money(r.剩余库存余额 || 0) + '</td><td><button class="btn-edit-order" data-order="' + esc(r.订单号) + '" type="button" style="background:#e8f4fd;border:1px solid #2a6da3;color:#2a6da3;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:13px;margin-right:4px;">编辑</button><button class="btn-del-order" data-order="' + esc(r.订单号) + '" type="button" style="background:#fee;border:1px solid #c33;color:#c33;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:13px;">删除</button></td></tr>';
+      var statusPill = '';
+      if (r.状态 === '全部发完') statusPill = '<span class="pill ok">全部发完</span>';
+      else if (r.状态 === '部分发货') statusPill = '<span class="pill warn">部分发货</span>';
+      else if (r.状态 === '待发货') statusPill = '<span class="pill">待发货</span>';
+      else statusPill = esc(r.状态 || '');
+      return '<tr><td>' + esc(r.品类 || '') + '</td><td class="mono">' + esc(r.订单号) + '</td><td class="num">' + num(r.工厂总订单) + '</td><td class="num">' + num(r.已发货数量) + '</td><td class="num' + remainCls + '">' + num(r.工厂剩余数量) + '</td><td class="num">¥' + money(r.剩余库存余额 || 0) + '</td><td class="num">' + num(r.SKU行数 || 0) + '</td><td>' + statusPill + '</td><td><button class="btn-edit-order" data-order="' + esc(r.订单号) + '" type="button" style="background:#e8f4fd;border:1px solid #2a6da3;color:#2a6da3;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:13px;margin-right:4px;">编辑</button><button class="btn-del-order" data-order="' + esc(r.订单号) + '" type="button" style="background:#fee;border:1px solid #c33;color:#c33;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:13px;">删除</button></td></tr>';
     }).join('');
     orderBody.querySelectorAll('.btn-del-order').forEach(function(btn) {
       btn.addEventListener('click', function() {
@@ -551,7 +556,7 @@
     XLSX.utils.book_append_sheet(wb, ws2, '订单号汇总');
     var today = new Date();
     var pad = function(n) { return n < 10 ? '0' + n : n; };
-    XLSX.writeFile(wb, '宝捷订单SKU明细_' + today.getFullYear() + pad(today.getMonth() + 1) + pad(today.getDate()) + '.xlsx');
+    XLSX.writeFile(wb, '小松订单SKU明细_' + today.getFullYear() + pad(today.getMonth() + 1) + pad(today.getDate()) + '.xlsx');
   }
 
   [searchInput, statusFilter, categoryFilter].forEach(function(el) {
