@@ -882,7 +882,7 @@
           /* 单价优先用总金额÷数量（V列手改的调整会体现在总金额里，自动带出），其次才读单价列 */
           单价: (function() {
             var amt = cols.totalAmount >= 0 ? parseNumberLike(r[cols.totalAmount]) : 0;
-            if (amt > 0 && qty > 0) return round4(amt / qty);
+            if (amt > 0 && qty > 0) return Math.round((amt / qty) * 10000) / 10000;
             return cols.unitPrice >= 0 ? parseNumberLike(r[cols.unitPrice]) : 0;
           })(),
           总金额: cols.totalAmount >= 0 ? parseNumberLike(r[cols.totalAmount]) : 0,
