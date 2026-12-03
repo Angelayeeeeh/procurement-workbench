@@ -321,7 +321,35 @@
     var skuBody = document.getElementById('skuTableBody');
     var unmatchedBody = document.getElementById('unmatchedTableBody');
 
-    orderBody.innerHTML = data.orderSummary.map(function(r) {
+    /* 动态填充品类筛选下拉 */
+    var catSel = document.getElementById('orderFilterCat');
+    var noInput = document.getElementById('orderFilterNo');
+    var statusSel = document.getElementById('orderFilterStatus');
+    if (catSel) {
+      var curCat = catSel.value;
+      var cats = [];
+      (data.orderSummary || []).forEach(function(r) {
+        if (r.品类 && cats.indexOf(r.品类) < 0) cats.push(r.品类);
+      });
+      catSel.innerHTML = '<option value="">全部</option>' + cats.map(function(c) {
+        return '<option value="' + esc(c) + '">' + esc(c) + '</option>';
+      }).join('');
+      if (curCat && cats.indexOf(curCat) >= 0) catSel.value = curCat;
+    }
+
+    /* 读取筛选条件 */
+    var filterCat = catSel ? String(catSel.value || '').trim() : '';
+    var filterNo = noInput ? String(noInput.value || '').trim().toUpperCase() : '';
+    var filterStatus = statusSel ? String(statusSel.value || '').trim() : '';
+
+    var filteredOrders = (data.orderSummary || []).filter(function(r) {
+      if (filterCat && r.品类 !== filterCat) return false;
+      if (filterNo && String(r.订单号 || '').toUpperCase().indexOf(filterNo) < 0) return false;
+      if (filterStatus && r.状态 !== filterStatus) return false;
+      return true;
+    });
+
+    orderBody.innerHTML = filteredOrders.length ? filteredOrders.map(function(r) {
       var remainCls = r.工厂剩余数量 <= 0 ? ' neg' : '';
       var statusPill = '';
       if (r.状态 === '全部发完') statusPill = '<span class="pill ok">全部发完</span>';
@@ -329,7 +357,7 @@
       else if (r.状态 === '待发货') statusPill = '<span class="pill">待发货</span>';
       else statusPill = esc(r.状态 || '');
       return '<tr><td>' + esc(r.品类 || '') + '</td><td class="mono">' + esc(r.订单号) + '</td><td class="num">' + num(r.工厂总订单) + '</td><td class="num">' + num(r.已发货数量) + '</td><td class="num' + remainCls + '">' + num(r.工厂剩余数量) + '</td><td class="num">¥' + money(r.剩余库存余额 || 0) + '</td><td class="num">' + num(r.SKU行数 || 0) + '</td><td>' + statusPill + '</td><td><button class="btn-edit-order" data-order="' + esc(r.订单号) + '" type="button" style="background:#e8f4fd;border:1px solid #2a6da3;color:#2a6da3;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:13px;margin-right:4px;">编辑</button><button class="btn-del-order" data-order="' + esc(r.订单号) + '" type="button" style="background:#fee;border:1px solid #c33;color:#c33;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:13px;">删除</button></td></tr>';
-    }).join('');
+    }).join('') : '<tr><td class="empty" colspan="9" style="text-align:center;color:var(--muted);padding:24px;">没有匹配的订单号</td></tr>';
     orderBody.querySelectorAll('.btn-del-order').forEach(function(btn) {
       btn.addEventListener('click', function() {
         var orderNo = btn.getAttribute('data-order');
@@ -356,6 +384,20 @@
     unmatchedBody.innerHTML = unmatched.length ? unmatched.map(function(r) {
       return '<tr><td>' + esc(r.发货日期) + '</td><td class="mono">' + esc(r.订单号) + '</td><td class="mono">' + esc(r.SKU编码) + '</td><td class="text">' + esc(r.货品名称) + '</td><td>' + esc(r.地名) + '</td><td class="num">' + num(r.发货数量) + '</td><td class="num">' + esc(r.出货表行号) + '</td></tr>';
     }).join('') : '<tr><td class="empty" colspan="7">所有出货均已匹配到订单表</td></tr>';
+
+    /* 绑定筛选事件（只绑一次） */
+    if (catSel && !catSel.dataset.bound) {
+      catSel.dataset.bound = '1';
+      catSel.addEventListener('change', renderSimpleTables);
+    }
+    if (noInput && !noInput.dataset.bound) {
+      noInput.dataset.bound = '1';
+      noInput.addEventListener('input', renderSimpleTables);
+    }
+    if (statusSel && !statusSel.dataset.bound) {
+      statusSel.dataset.bound = '1';
+      statusSel.addEventListener('change', renderSimpleTables);
+    }
   }
 
   function refreshAll() {
