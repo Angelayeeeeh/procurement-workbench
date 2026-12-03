@@ -56,6 +56,17 @@
       return false;
     }
   }
+  /* 支持 URL 带 ?reset=1 直接在本页清空本地数据（同源同页面，避免缓存/多标签页干扰） */
+  (function resetIfRequested() {
+    try {
+      if (/[?&]reset=1(?:&|$)/.test(location.search)) {
+        var ks = [];
+        for (var i = 0; i < localStorage.length; i++) ks.push(localStorage.key(i));
+        ks.forEach(function(k) { if (k && k.indexOf('laike_') === 0) localStorage.removeItem(k); });
+        try { history.replaceState(null, '', location.pathname); } catch (e) {}
+      }
+    } catch (e) {}
+  })();
   loadSavedData();
   window.LAIKE_STORAGE = { save: saveCurrentData, clear: clearSavedData, load: loadSavedData, hasBackup: hasBackup, undo: undoLastSave };
 
@@ -69,7 +80,8 @@
     { key: '品类', label: '品类', filter: true },
     { key: '工厂', label: '工厂', filter: true },
     { key: '订单号', label: '订单号', filter: true },
-    { key: 'SKU编码', label: 'SKU编码', filter: true },
+    { key: 'ID', label: 'ID号', filter: true },
+    { key: 'SKU编码', label: 'GY型号', filter: true },
     { key: '产品名称', label: '产品名称', filter: true },
     { key: '客户', label: '客户', filter: true },
     { key: '工厂总订单', label: '工厂总订单', filter: false },
@@ -96,7 +108,7 @@
   }
   function textMatch(row, q) {
     if (!q) return true;
-    return [row.品类, row.工厂, row.订单号, row.SKU编码, row.产品名称, row.客户, row.出货去向].join(' ').toLowerCase().indexOf(q) >= 0;
+    return [row.品类, row.工厂, row.订单号, row.ID, row.SKU编码, row.产品名称, row.客户, row.出货去向].join(' ').toLowerCase().indexOf(q) >= 0;
   }
   function getField(row, key) {
     if (key === '发货进度') return getProgressInfo(row).text;
@@ -157,7 +169,6 @@
     }).join('');
   }
 
-
   function renderDetailHeaderFilters() {
     var data = window.LAIKE_DASHBOARD_DATA;
     detailHeaderRow.innerHTML = detailColumns.map(function(col) {
@@ -202,7 +213,7 @@
     });
     tableCount.textContent = '显示 ' + rows.length + ' / ' + data.rows.length + ' 行';
     if (!rows.length) {
-      detailBody.innerHTML = '<tr><td class="empty" colspan="15">没有符合条件的数据</td></tr>';
+      detailBody.innerHTML = '<tr><td class="empty" colspan="16">没有符合条件的数据</td></tr>';
       return;
     }
     detailBody.innerHTML = rows.map(function(r, displayIdx) {
@@ -216,6 +227,7 @@
         '<td>' + esc(r.品类) + '</td>' +
         '<td>' + esc(r.工厂) + '</td>' +
         '<td class="mono">' + esc(r.订单号) + '</td>' +
+        '<td class="mono">' + esc(r.ID) + '</td>' +
         '<td class="mono">' + esc(r.SKU编码) + '</td>' +
         '<td class="text">' + esc(r.产品名称) + '</td>' +
         '<td>' + esc(r.客户) + '</td>' +
@@ -244,11 +256,18 @@
 
   function renderEditableRow(r, realIdx) {
     var cats = ['润滑油', '制动液', '空调套装', '防冻液', '柴机油'];
+    /* 数据里已存在的品类（如 柴油机油/齿轮油/液压油）也要能选中 */
+    ((window.LAIKE_DASHBOARD_DATA && window.LAIKE_DASHBOARD_DATA.rows) || []).forEach(function(row) {
+      var c = String(row.品类 || '').trim();
+      if (c && cats.indexOf(c) < 0) cats.push(c);
+    });
+    if (r.品类 && cats.indexOf(r.品类) < 0) cats.push(r.品类);
     var catOpts = cats.map(function(c) { return '<option' + (c === r.品类 ? ' selected' : '') + '>' + c + '</option>'; }).join('');
     return '<tr style="background:#fffde6;">' +
       '<td><select class="edit-input" data-field="品类">' + catOpts + '</select></td>' +
       '<td><input class="edit-input" data-field="工厂" value="' + esc(r.工厂) + '" style="width:60px"></td>' +
       '<td><input class="edit-input mono" data-field="订单号" value="' + esc(r.订单号) + '" style="width:120px"></td>' +
+      '<td><input class="edit-input mono" data-field="ID" value="' + esc(r.ID) + '" style="width:80px"></td>' +
       '<td><input class="edit-input mono" data-field="SKU编码" value="' + esc(r.SKU编码) + '" style="width:80px"></td>' +
       '<td><input class="edit-input" data-field="产品名称" value="' + esc(r.产品名称) + '" style="width:200px"></td>' +
       '<td><input class="edit-input" data-field="客户" value="' + esc(r.客户) + '" style="width:80px"></td>' +
@@ -302,63 +321,30 @@
     var skuBody = document.getElementById('skuTableBody');
     var unmatchedBody = document.getElementById('unmatchedTableBody');
 
-    /* 订单号汇总：筛选框初始化 + 过滤渲染 */
-    var catSel = document.getElementById('orderFilterCat');
-    var noInput = document.getElementById('orderFilterNo');
-    var statusSel = document.getElementById('orderFilterStatus');
-    /* 初始化品类下拉选项（仅首次） */
-    if (catSel && catSel.dataset.init !== '1') {
-      catSel.dataset.init = '1';
-      var cats = {};
-      (data.orderSummary || []).forEach(function(r) { cats[r.品类] = 1; });
-      Object.keys(cats).sort().forEach(function(c) {
-        var opt = document.createElement('option');
-        opt.value = c; opt.textContent = c;
-        catSel.appendChild(opt);
-      });
-      catSel.addEventListener('change', function() { renderSimpleTables(); });
-      statusSel.addEventListener('change', function() { renderSimpleTables(); });
-      noInput.addEventListener('input', function() { renderSimpleTables(); });
-    }
-    var fCat = catSel ? catSel.value : '';
-    var fNo = noInput ? noInput.value.trim() : '';
-    var fStatus = statusSel ? statusSel.value : '';
-    if (catSel) catSel.classList.toggle('active', !!fCat);
-    if (noInput) noInput.classList.toggle('active', !!fNo);
-    if (statusSel) statusSel.classList.toggle('active', !!fStatus);
-    var filteredOrders = (data.orderSummary || []).filter(function(r) {
-      if (fCat && r.品类 !== fCat) return false;
-      if (fNo && String(r.订单号 || '').indexOf(fNo) === -1) return false;
-      if (fStatus && r.状态 !== fStatus) return false;
-      return true;
-    });
-
-    orderBody.innerHTML = filteredOrders.length ? filteredOrders.map(function(r) {
+    orderBody.innerHTML = data.orderSummary.map(function(r) {
       var remainCls = r.工厂剩余数量 <= 0 ? ' neg' : '';
-      return '<tr><td>' + esc(r.品类) + '</td><td class="mono">' + esc(r.订单号) + '</td><td class="num">' + num(r.工厂总订单) + '</td><td class="num">' + num(r.已发货数量) + '</td><td class="num' + remainCls + '">' + num(r.工厂剩余数量) + '</td><td class="num">¥' + money(r.剩余库存余额 || 0) + '</td><td class="num">' + num(r.SKU行数) + '</td><td>' + pill(r.状态) + '</td><td><button class="btn-edit-order" data-order="' + esc(r.订单号) + '" data-cat="' + esc(r.品类) + '" type="button" style="background:#e8f4fd;border:1px solid #2a6da3;color:#2a6da3;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:13px;margin-right:4px;">编辑</button><button class="btn-del-order" data-order="' + esc(r.订单号) + '" data-cat="' + esc(r.品类) + '" type="button" style="background:#fee;border:1px solid #c33;color:#c33;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:13px;">删除</button></td></tr>';
-    }).join('') : '<tr><td class="empty" colspan="9">没有符合筛选条件的订单</td></tr>';
+      return '<tr><td class="mono">' + esc(r.订单号) + '</td><td class="num' + remainCls + '">' + num(r.工厂剩余数量) + '</td><td class="num">¥' + money(r.剩余库存余额 || 0) + '</td><td><button class="btn-edit-order" data-order="' + esc(r.订单号) + '" type="button" style="background:#e8f4fd;border:1px solid #2a6da3;color:#2a6da3;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:13px;margin-right:4px;">编辑</button><button class="btn-del-order" data-order="' + esc(r.订单号) + '" type="button" style="background:#fee;border:1px solid #c33;color:#c33;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:13px;">删除</button></td></tr>';
+    }).join('');
     orderBody.querySelectorAll('.btn-del-order').forEach(function(btn) {
       btn.addEventListener('click', function() {
         var orderNo = btn.getAttribute('data-order');
-        var cat = btn.getAttribute('data-cat');
         if (window.LAIKE_UPLOAD && window.LAIKE_UPLOAD.deleteOrder) {
-          window.LAIKE_UPLOAD.deleteOrder(orderNo, cat);
+          window.LAIKE_UPLOAD.deleteOrder(orderNo);
         }
       });
     });
     orderBody.querySelectorAll('.btn-edit-order').forEach(function(btn) {
       btn.addEventListener('click', function() {
         var orderNo = btn.getAttribute('data-order');
-        var cat = btn.getAttribute('data-cat');
         if (window.LAIKE_UPLOAD && window.LAIKE_UPLOAD.editOrder) {
-          window.LAIKE_UPLOAD.editOrder(orderNo, cat);
+          window.LAIKE_UPLOAD.editOrder(orderNo);
         }
       });
     });
 
     skuBody.innerHTML = data.skuSummary.map(function(r) {
       var remainCls = r.工厂剩余数量 <= 0 ? ' neg' : '';
-      return '<tr><td>' + esc(r.品类) + '</td><td class="mono">' + esc(r.SKU编码) + '</td><td class="text">' + esc(r.产品名称) + '</td><td class="num">' + num(r.工厂总订单) + '</td><td class="num">' + num(r.已发货数量) + '</td><td class="num' + remainCls + '">' + num(r.工厂剩余数量) + '</td><td class="num">' + num(r.订单行数) + '</td></tr>';
+      return '<tr><td>' + esc(r.品类) + '</td><td class="mono">' + esc(r.ID) + '</td><td class="mono">' + esc(r.SKU编码) + '</td><td class="text">' + esc(r.产品名称) + '</td><td class="num">' + num(r.工厂总订单) + '</td><td class="num">' + num(r.已发货数量) + '</td><td class="num' + remainCls + '">' + num(r.工厂剩余数量) + '</td><td class="num">' + num(r.订单行数) + '</td></tr>';
     }).join('');
 
     var unmatched = data.unmatched || [];
@@ -376,7 +362,6 @@
     renderDetails();
     renderSimpleTables();
     bindExportShipFlow();
-    bindExportOrderSummary();
     bindExportOrderSkuDetail();
     if (window.LAIKE_CHARTS && window.LAIKE_CHARTS.refresh) {
       window.LAIKE_CHARTS.refresh();
@@ -434,172 +419,6 @@
     };
   }
 
-  function bindExportOrderSummary() {
-    var btn = document.getElementById('exportOrderSummaryBtn');
-    if (!btn) return;
-    btn.onclick = exportOrderSummaryToExcel;
-  }
-
-  function exportOrderSummaryToExcel() {
-    var data = window.LAIKE_DASHBOARD_DATA;
-    if (!data || !(data.orderSummary || []).length) {
-      alert('暂无订单汇总数据，请先上传订单表');
-      return;
-    }
-    if (!window.XLSX) {
-      alert('Excel 库未加载，请强制刷新页面后重试');
-      return;
-    }
-    var header = ['品类', '订单号', '总订单数量', '总出库数量', '剩余数量', '平均单价', '订单总金额', '出库金额', '剩余库存金额', 'SKU行数', '状态'];
-    var rows = [header];
-    var grand = { 工厂总订单: 0, 已发货数量: 0, 工厂剩余数量: 0, 订单总金额: 0, 出库金额: 0, 剩余库存余额: 0 };
-    data.orderSummary.forEach(function(o) {
-      grand.工厂总订单 += Number(o.工厂总订单 || 0);
-      grand.已发货数量 += Number(o.已发货数量 || 0);
-      grand.工厂剩余数量 += Number(o.工厂剩余数量 || 0);
-      grand.订单总金额 += Number(o.订单总金额 || 0);
-      grand.出库金额 += Number(o.出库金额 || 0);
-      grand.剩余库存余额 += Number(o.剩余库存余额 || 0);
-      rows.push([
-        o.品类 || '', o.订单号 || '',
-        Number(o.工厂总订单 || 0), Number(o.已发货数量 || 0), Number(o.工厂剩余数量 || 0),
-        Number(o.平均单价 || 0), Number(o.订单总金额 || 0), Number(o.出库金额 || 0), Number(o.剩余库存余额 || 0),
-        Number(o.SKU行数 || 0), o.状态 || ''
-      ]);
-    });
-    rows.push(['合计', '', grand.工厂总订单, grand.已发货数量, grand.工厂剩余数量, '', grand.订单总金额, grand.出库金额, grand.剩余库存余额, '', '']);
-    var ws = XLSX.utils.aoa_to_sheet(rows);
-    ws['!cols'] = [{ wch: 12 }, { wch: 22 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 8 }, { wch: 10 }];
-    var wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, '订单号汇总');
-    /* 第二张明细 sheet */
-    var detailHeader = ['品类', '订单号', 'SKU编码', '产品名称', '单位', '总订单数量', '已发货数量', '剩余数量', '单价', '订单总金额', '出库金额', '剩余库存金额', '状态'];
-    var detailRows = [detailHeader];
-    data.rows.forEach(function(r) {
-      var rowPrice = Number(r.单价 || 0);
-      var rowTotalAmt = Number(r.总金额 || 0);
-      if (!rowTotalAmt && r.工厂总订单 > 0) rowTotalAmt = rowPrice * Number(r.工厂总订单 || 0);
-      var rowShipAmt = Number(r.已发货数量 || 0) * rowPrice;
-      detailRows.push([
-        r.品类 || '', r.订单号 || '', r.SKU编码 || '', r.产品名称 || r.品名 || '', r.单位 || '',
-        Number(r.工厂总订单 || 0), Number(r.已发货数量 || 0), Number(r.工厂剩余数量 || 0),
-        rowPrice, rowTotalAmt, rowShipAmt, Number(r.剩余库存余额 || 0), r.状态 || ''
-      ]);
-    });
-    var ds = XLSX.utils.aoa_to_sheet(detailRows);
-    ds['!cols'] = [{ wch: 12 }, { wch: 22 }, { wch: 14 }, { wch: 36 }, { wch: 6 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 10 }];
-    XLSX.utils.book_append_sheet(wb, ds, 'SKU明细');
-    var today = new Date();
-    var pad = function(n){return n<10?'0'+n:n;};
-    var fname = '莱克订单汇总_' + today.getFullYear() + pad(today.getMonth()+1) + pad(today.getDate()) + '.xlsx';
-    XLSX.writeFile(wb, fname);
-  }
-
-  /* ===== 新增：按订单号为基准导出 SKU 明细（用户需求：每个订单号的 GY 型号总数量/已出货/剩余） ===== */
-  function bindExportOrderSkuDetail() {
-    var btn = document.getElementById('exportOrderSkuDetailBtn');
-    if (!btn) return;
-    btn.onclick = exportOrderSkuDetailToExcel;
-  }
-
-  function exportOrderSkuDetailToExcel() {
-    var data = window.LAIKE_DASHBOARD_DATA;
-    if (!data || !(data.rows || []).length) {
-      alert('暂无订单数据，请先上传订单表');
-      return;
-    }
-    if (!window.XLSX) {
-      alert('Excel 库未加载，请强制刷新页面后重试');
-      return;
-    }
-    /* 先排序：按品类 → 订单号 → SKU编码，同一订单号的行聚在一起 */
-    var sortedRows = (data.rows || []).slice().sort(function(a, b) {
-      var ca = String(a.品类 || ''), cb = String(b.品类 || '');
-      if (ca !== cb) return ca < cb ? -1 : 1;
-      var oa = String(a.订单号 || ''), ob = String(b.订单号 || '');
-      if (oa !== ob) return oa < ob ? -1 : 1;
-      var sa = String(a.SKU编码 || ''), sb = String(b.SKU编码 || '');
-      if (sa !== sb) return sa < sb ? -1 : 1;
-      return 0;
-    });
-
-    /* ===== Sheet1: 订单SKU明细（每行一个 SKU，按订单号分组） ===== */
-    var detailHeader = ['品类', '订单号', 'SKU编码(GY型号)', '产品名称', '单位', '总订单数量', '已出货数量', '剩余数量', '状态'];
-    var detailRows = [detailHeader];
-    var grand = { 总订单: 0, 已出货: 0, 剩余: 0 };
-    var currentOrder = null;
-    var orderSub = { 总订单: 0, 已出货: 0, 剩余: 0 };
-
-    sortedRows.forEach(function(r) {
-      var orderKey = String(r.订单号 || '') + '|' + String(r.品类 || '');
-      /* 订单切换 → 插入上一个订单的小计行 */
-      if (currentOrder && orderKey !== currentOrder) {
-        detailRows.push(['', '', '', '', '订单小计', orderSub.总订单, orderSub.已出货, orderSub.剩余, '']);
-        detailRows.push([]); /* 空行分隔 */
-        orderSub = { 总订单: 0, 已出货: 0, 剩余: 0 };
-      }
-      currentOrder = orderKey;
-      var t = Number(r.工厂总订单 || 0);
-      var s = Number(r.已发货数量 || 0);
-      var rem = Number(r.工厂剩余数量 != null ? r.工厂剩余数量 : t - s);
-      grand.总订单 += t; grand.已出货 += s; grand.剩余 += rem;
-      orderSub.总订单 += t; orderSub.已出货 += s; orderSub.剩余 += rem;
-      detailRows.push([
-        r.品类 || '', r.订单号 || '', r.SKU编码 || '', r.产品名称 || r.品名 || '', r.单位 || '',
-        t, s, rem, r.状态 || ''
-      ]);
-    });
-    /* 最后一个订单的小计 */
-    if (currentOrder) {
-      detailRows.push(['', '', '', '', '订单小计', orderSub.总订单, orderSub.已出货, orderSub.剩余, '']);
-    }
-    /* 总计行 */
-    detailRows.push([]);
-    detailRows.push(['合计', '', '', '', '', grand.总订单, grand.已出货, grand.剩余, '']);
-
-    var ws1 = XLSX.utils.aoa_to_sheet(detailRows);
-    ws1['!cols'] = [
-      { wch: 12 }, { wch: 22 }, { wch: 16 }, { wch: 40 }, { wch: 6 },
-      { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 10 }
-    ];
-
-    /* ===== Sheet2: 订单汇总（按订单号聚合，每个订单一行） ===== */
-    var orderMap = {};
-    sortedRows.forEach(function(r) {
-      var key = String(r.品类 || '') + '|' + String(r.订单号 || '');
-      if (!orderMap[key]) {
-        orderMap[key] = { 品类: r.品类 || '', 订单号: r.订单号 || '', SKU数: 0, 总订单: 0, 已出货: 0, 剩余: 0 };
-      }
-      orderMap[key].SKU数 += 1;
-      orderMap[key].总订单 += Number(r.工厂总订单 || 0);
-      orderMap[key].已出货 += Number(r.已发货数量 || 0);
-      orderMap[key].剩余 += Number(r.工厂剩余数量 != null ? r.工厂剩余数量 : (Number(r.工厂总订单 || 0) - Number(r.已发货数量 || 0)));
-    });
-    var orderHeader = ['品类', '订单号', 'SKU型号数', '总订单数量', '已出货数量', '剩余数量'];
-    var orderRows = [orderHeader];
-    var orderGrand = { 总订单: 0, 已出货: 0, 剩余: 0 };
-    Object.keys(orderMap).sort().forEach(function(k) {
-      var o = orderMap[k];
-      orderGrand.总订单 += o.总订单;
-      orderGrand.已出货 += o.已出货;
-      orderGrand.剩余 += o.剩余;
-      orderRows.push([o.品类, o.订单号, o.SKU数, o.总订单, o.已出货, o.剩余]);
-    });
-    orderRows.push(['合计', '', '', orderGrand.总订单, orderGrand.已出货, orderGrand.剩余]);
-
-    var ws2 = XLSX.utils.aoa_to_sheet(orderRows);
-    ws2['!cols'] = [{ wch: 12 }, { wch: 22 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }];
-
-    /* ===== 写文件 ===== */
-    var wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws1, '订单SKU明细');
-    XLSX.utils.book_append_sheet(wb, ws2, '订单号汇总');
-    var today = new Date();
-    var pad = function(n) { return n < 10 ? '0' + n : n; };
-    var fname = '莱克订单SKU明细_' + today.getFullYear() + pad(today.getMonth() + 1) + pad(today.getDate()) + '.xlsx';
-    XLSX.writeFile(wb, fname);
-  }
-
   /* 兜底导出：从出货流水记录重建匹配表（无原表格式，但含全部匹配到的订单号） */
   function exportFromShipments(shipments, data) {
     var s = document.createElement('script');
@@ -636,6 +455,103 @@
     };
     s.onerror = function() { alert('XLSX库加载失败，请检查网络后重试'); };
     document.head.appendChild(s);
+  }
+
+  /* ===== 按订单号为基准导出 SKU 明细（每个订单号下各型号 总订单/已出货/剩余） ===== */
+  function bindExportOrderSkuDetail() {
+    var btn = document.getElementById('exportOrderSkuDetailBtn');
+    if (!btn) return;
+    btn.onclick = exportOrderSkuDetailToExcel;
+  }
+
+  function exportOrderSkuDetailToExcel() {
+    var data = window.LAIKE_DASHBOARD_DATA;
+    if (!data || !(data.rows || []).length) {
+      alert('暂无订单数据，请先上传订单表');
+      return;
+    }
+    if (!window.XLSX) {
+      alert('Excel 库未加载，请强制刷新页面后重试');
+      return;
+    }
+    var sortedRows = (data.rows || []).slice().sort(function(a, b) {
+      var ca = String(a.品类 || ''), cb = String(b.品类 || '');
+      if (ca !== cb) return ca < cb ? -1 : 1;
+      var oa = String(a.订单号 || ''), ob = String(b.订单号 || '');
+      if (oa !== ob) return oa < ob ? -1 : 1;
+      var sa = String(a.SKU编码 || ''), sb = String(b.SKU编码 || '');
+      if (sa !== sb) return sa < sb ? -1 : 1;
+      return 0;
+    });
+
+    /* Sheet1：订单SKU明细，按订单号分组并带小计 */
+    var detailRows = [['品类', '工厂', '订单号', 'ID号', 'GY型号', '产品名称', '总订单数量', '已出货数量', '剩余数量', '状态']];
+    var grand = { 总订单: 0, 已出货: 0, 剩余: 0 };
+    var currentOrder = null;
+    var orderSub = { 总订单: 0, 已出货: 0, 剩余: 0 };
+
+    sortedRows.forEach(function(r) {
+      var orderKey = String(r.品类 || '') + '|' + String(r.订单号 || '');
+      if (currentOrder && orderKey !== currentOrder) {
+        detailRows.push(['', '', '', '', '订单小计', orderSub.总订单, orderSub.已出货, orderSub.剩余, '']);
+        detailRows.push([]);
+        orderSub = { 总订单: 0, 已出货: 0, 剩余: 0 };
+      }
+      currentOrder = orderKey;
+      var t = Number(r.工厂总订单 || 0);
+      var s = Number(r.已发货数量 || 0);
+      var rem = Number(r.工厂剩余数量 != null ? r.工厂剩余数量 : t - s);
+      grand.总订单 += t; grand.已出货 += s; grand.剩余 += rem;
+      orderSub.总订单 += t; orderSub.已出货 += s; orderSub.剩余 += rem;
+      detailRows.push([
+        r.品类 || '', r.工厂 || '', r.订单号 || '', r.ID || '', r.SKU编码 || '', r.产品名称 || r.品名 || '',
+        t, s, rem, r.状态 || ''
+      ]);
+    });
+    if (currentOrder) {
+      detailRows.push(['', '', '', '', '订单小计', orderSub.总订单, orderSub.已出货, orderSub.剩余, '']);
+    }
+    detailRows.push([]);
+    detailRows.push(['合计', '', '', '', '', grand.总订单, grand.已出货, grand.剩余, '']);
+
+    var ws1 = XLSX.utils.aoa_to_sheet(detailRows);
+    ws1['!cols'] = [
+      { wch: 12 }, { wch: 10 }, { wch: 22 }, { wch: 12 }, { wch: 16 }, { wch: 40 },
+      { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 10 }
+    ];
+
+    /* Sheet2：按订单号汇总，每个订单一行 */
+    var orderMap = {};
+    sortedRows.forEach(function(r) {
+      var key = String(r.品类 || '') + '|' + String(r.订单号 || '');
+      if (!orderMap[key]) {
+        orderMap[key] = { 品类: r.品类 || '', 工厂: r.工厂 || '', 订单号: r.订单号 || '', SKU数: 0, 总订单: 0, 已出货: 0, 剩余: 0 };
+      }
+      orderMap[key].SKU数 += 1;
+      orderMap[key].总订单 += Number(r.工厂总订单 || 0);
+      orderMap[key].已出货 += Number(r.已发货数量 || 0);
+      orderMap[key].剩余 += Number(r.工厂剩余数量 != null ? r.工厂剩余数量 : (Number(r.工厂总订单 || 0) - Number(r.已发货数量 || 0)));
+    });
+    var orderRows = [['品类', '工厂', '订单号', 'SKU型号数', '总订单数量', '已出货数量', '剩余数量']];
+    var orderGrand = { 总订单: 0, 已出货: 0, 剩余: 0 };
+    Object.keys(orderMap).sort().forEach(function(k) {
+      var o = orderMap[k];
+      orderGrand.总订单 += o.总订单;
+      orderGrand.已出货 += o.已出货;
+      orderGrand.剩余 += o.剩余;
+      orderRows.push([o.品类, o.工厂, o.订单号, o.SKU数, o.总订单, o.已出货, o.剩余]);
+    });
+    orderRows.push(['合计', '', '', '', orderGrand.总订单, orderGrand.已出货, orderGrand.剩余]);
+
+    var ws2 = XLSX.utils.aoa_to_sheet(orderRows);
+    ws2['!cols'] = [{ wch: 12 }, { wch: 10 }, { wch: 22 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }];
+
+    var wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws1, '订单SKU明细');
+    XLSX.utils.book_append_sheet(wb, ws2, '订单号汇总');
+    var today = new Date();
+    var pad = function(n) { return n < 10 ? '0' + n : n; };
+    XLSX.writeFile(wb, '小松订单SKU明细_' + today.getFullYear() + pad(today.getMonth() + 1) + pad(today.getDate()) + '.xlsx');
   }
 
   [searchInput, statusFilter, categoryFilter].forEach(function(el) {
