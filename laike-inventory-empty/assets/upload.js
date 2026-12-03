@@ -576,22 +576,31 @@
           if (pv && pv.matched && pv.fifoAllocations && pv.fifoAllocations.length > 0) {
             var allocs = pv.fifoAllocations;
             var fifoRemark = fifoAutoMatched && skuNotMaterial ? lastMonthTag : '';
-            /* 原行所有列不动，只填 B 列订单号和 S 列备注 —— L 列必须保留用户原值！ */
             if (allocs.length === 1) {
+              /* 单订单：原行只填 B 列订单号和 S 列备注，L 列等原样不动 */
               if (orderNoCol >= 0) rawRow[orderNoCol] = allocs[0].订单号;
               if (skuCol >= 0) rawRow[skuCol] = pv.SKU编码 || '';
               if (fifoRemark) rawRow[remarkColIdx] = fifoRemark;
+              aoa.push(rawRow);
             } else {
-              /* FIFO 跨多单：B 列用逗号拼所有订单号，L 列保留原用户值不动 */
-              var allOrderNos = allocs.map(function(a) { return a.订单号; }).join(',');
-              if (orderNoCol >= 0) rawRow[orderNoCol] = allOrderNos;
+              /* FIFO跨多单：拆成多行，L列严格守恒（原L = 分配量1 + 分配量2 + ...） */
+              var first = allocs[0];
+              if (orderNoCol >= 0) rawRow[orderNoCol] = first.订单号;
               if (skuCol >= 0) rawRow[skuCol] = pv.SKU编码 || '';
-              /* S 列备注：跨单分配明细 */
-              var allocDetail = allocs.map(function(a) { return a.订单号 + '×' + a.分配数量; }).join(' / ');
-              var fullRemark = fifoRemark ? (fifoRemark + ' | 跨单: ' + allocDetail) : ('跨单: ' + allocDetail);
-              rawRow[remarkColIdx] = fullRemark;
+              /* 原行 L 列写第一单分配量；其他列保留原值 */
+              if (shipQtyCol >= 0) rawRow[shipQtyCol] = first.分配数量;
+              if (fifoRemark) rawRow[remarkColIdx] = fifoRemark;
+              aoa.push(rawRow);
+              /* 插入后续订单行：L 列写各自分配量，合计 = 原行 L 值 */
+              for (var ai = 1; ai < allocs.length; ai++) {
+                var insRow = rawRow.slice();
+                if (orderNoCol >= 0) insRow[orderNoCol] = allocs[ai].订单号;
+                if (shipQtyCol >= 0) insRow[shipQtyCol] = allocs[ai].分配数量;
+                if (fifoRemark) insRow[remarkColIdx] = fifoRemark;
+                aoa.push(insRow);
+                highlightRows.push(aoa.length - 1);
+              }
             }
-            aoa.push(rawRow);
           } else {
             /* 未匹配：保留原行，H列如能反推GY则填入，否则清除公式文本 */
             if (pv && pv.SKU编码 && skuCol >= 0) {
